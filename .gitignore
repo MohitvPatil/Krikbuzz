@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.next-*/
+out/
+dist/
+.env
+.env.local
+wallet/
+data/*.json
+data/*.tmp
+*.log
+coverage/
+plan.md
