@@ -5,28 +5,52 @@ import { getGeminiClient, getGeminiModel } from "./gemini";
 
 function fallbackCommentary(ball: BallEvent, scorecard: MatchScorecard): string {
   const inn = scorecard.innings.find((i) => i.innings === ball.innings);
-  const scoreTag = inn ? `(${ball.battingTeam} ${inn.runs}/${inn.wickets})` : "";
-  const ballLabel = `${ball.over - 1}.${ball.ballInOver}`;
+  const pick = (options: string[]) => options[ball.seq % options.length];
 
   if (ball.isWicket) {
-    return `${ballLabel}: WICKET! ${ball.bowler} dismisses ${ball.dismissedPlayer || ball.batsman} (${ball.wicketType || "out"})! ${scoreTag}`.trim();
+    const outName = ball.dismissedPlayer || ball.batsman;
+    const dismissal = ball.wicketType || "out";
+    return pick([
+      `OUT! ${ball.bowler} strikes — ${outName} departs (${dismissal}).`,
+      `WICKET! Breakthrough for ${ball.bowler}, ${outName} is ${dismissal}!`,
+      `Gone! ${outName} falls ${dismissal} off ${ball.bowler}${inn ? ` (${inn.runs}/${inn.wickets})` : ""}.`,
+    ]);
   }
   if (ball.extrasType === "wide") {
-    return `${ballLabel}: Wide ball from ${ball.bowler}, ${ball.totalRuns} extra run${ball.totalRuns > 1 ? "s" : ""} added ${scoreTag}`.trim();
+    return `${ball.bowler} drifts down the leg side, wide called (${ball.totalRuns} extra${ball.totalRuns > 1 ? "s" : ""}).`;
   }
   if (ball.extrasType === "noball") {
-    return `${ballLabel}: No-ball by ${ball.bowler}! ${ball.totalRuns} run${ball.totalRuns > 1 ? "s" : ""} to the total ${scoreTag}`.trim();
+    return `No-ball! ${ball.bowler} oversteps, ${ball.totalRuns} run${ball.totalRuns > 1 ? "s" : ""} added.`;
   }
   if (ball.runsBat === 6) {
-    return `${ballLabel}: MAXIMUM! ${ball.batsman} launches ${ball.bowler} for a huge six! ${scoreTag}`.trim();
+    return pick([
+      `SIX! ${ball.batsman} launches ${ball.bowler} deep into the stands!`,
+      `Clean strike by ${ball.batsman}, sails over the ropes off ${ball.bowler}!`,
+      `Maximum! ${ball.batsman} gets underneath it and sends ${ball.bowler} for six.`,
+    ]);
   }
   if (ball.runsBat === 4) {
-    return `${ballLabel}: FOUR! Crisp boundary by ${ball.batsman} off ${ball.bowler} ${scoreTag}`.trim();
+    return pick([
+      `FOUR! ${ball.batsman} finds the gap cleanly off ${ball.bowler}.`,
+      `Crisp boundary! ${ball.batsman} punches ${ball.bowler} to the fence.`,
+      `Cracking shot by ${ball.batsman} — races away for four.`,
+    ]);
   }
   if (ball.totalRuns === 0) {
-    return `${ballLabel}: Dot ball — tight delivery from ${ball.bowler} to ${ball.batsman} ${scoreTag}`.trim();
+    return pick([
+      `Good length from ${ball.bowler}, ${ball.batsman} defends solidly. No run.`,
+      `Tight line by ${ball.bowler}, ${ball.batsman} lets it go cleanly.`,
+      `Beat the edge! Sharp delivery from ${ball.bowler} to ${ball.batsman}.`,
+    ]);
   }
-  return `${ballLabel}: ${ball.batsman} works ${ball.bowler} for ${ball.totalRuns} run${ball.totalRuns > 1 ? "s" : ""} ${scoreTag}`.trim();
+  if (ball.totalRuns === 1) {
+    return pick([
+      `${ball.batsman} nudges ${ball.bowler} into the gap for a quick single.`,
+      `Tucked away by ${ball.batsman} for one, rotates strike.`,
+      `${ball.batsman} pushes ${ball.bowler} to mid-on for a single.`,
+    ]);
+  }
+  return `${ball.batsman} places ${ball.bowler} nicely for ${ball.totalRuns} runs.`;
 }
 
 export async function generateAndPublishCommentary(

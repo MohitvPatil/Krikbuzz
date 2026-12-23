@@ -6,8 +6,8 @@ import { computeScorecard } from "@/lib/cricket/engine";
 import { getRepository } from "@/lib/db";
 
 const predictionSchema = z.object({
-  innings: z.number().int().min(1).max(2),
-  over: z.number().int().min(1).max(50),
+  innings: z.number().int().min(1).max(4),
+  over: z.number().int().min(1).max(100),
   bucket: z.enum(["0-5", "6-10", "11+"]),
 });
 
@@ -66,6 +66,13 @@ export async function POST(
     }
 
     const { innings, over, bucket } = parsed.data;
+    const inningsLimit = match.inningsLimit ?? (match.format === "TEST" ? 4 : 2);
+    if (innings > inningsLimit) {
+      return NextResponse.json(
+        { error: `Innings must be between 1 and ${inningsLimit}` },
+        { status: 400 }
+      );
+    }
     if (over > match.oversLimit) {
       return NextResponse.json(
         { error: `Over must be between 1 and ${match.oversLimit}` },

@@ -11,6 +11,8 @@ export const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE matches (
     id VARCHAR2(64) PRIMARY KEY,
     title VARCHAR2(200) NOT NULL,
+    format VARCHAR2(10) DEFAULT 'T20' NOT NULL CHECK (format IN ('T20', 'ODI', 'TEST')),
+    innings_limit NUMBER(2) DEFAULT 2 NOT NULL,
     team_a VARCHAR2(80) NOT NULL,
     team_a_short VARCHAR2(12) NOT NULL,
     team_b VARCHAR2(80) NOT NULL,
@@ -22,6 +24,10 @@ export const SCHEMA_STATEMENTS: string[] = [
     venue VARCHAR2(200),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
   )`,
+
+  `ALTER TABLE matches ADD (format VARCHAR2(10) DEFAULT 'T20' NOT NULL)`,
+
+  `ALTER TABLE matches ADD (innings_limit NUMBER(2) DEFAULT 2 NOT NULL)`,
 
   `CREATE TABLE balls (
     id VARCHAR2(36) PRIMARY KEY,

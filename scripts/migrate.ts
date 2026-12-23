@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { closeOraclePool, withOracleConnection } from "../src/lib/db/oracle";
 import { SCHEMA_STATEMENTS } from "../src/lib/db/schema";
+import { DEFAULT_MATCHES } from "../src/lib/db/seed";
 
 const ALREADY_EXISTS_CODES = new Set([955, 1430, 2261, 2260]);
 
@@ -26,17 +27,33 @@ async function migrate() {
       }
     }
 
-    // Seed demo match if missing
-    await conn.execute(
-      `MERGE INTO matches m
-       USING (SELECT 'demo' AS id FROM DUAL) s
-       ON (m.id = s.id)
-       WHEN NOT MATCHED THEN
-         INSERT (id, title, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue)
-         VALUES ('demo', 'India vs Australia — T20 Live Demo', 'India', 'IND', 'Australia', 'AUS', 5, 'live', 1, 0, 'Wankhede Stadium, Mumbai')`,
-      {},
-      { autoCommit: true }
-    );
+    // Seed default format matches (T20 demo, ODI, Test) if missing
+    for (const m of DEFAULT_MATCHES) {
+      await conn.execute(
+        `MERGE INTO matches t
+         USING (SELECT :id AS id FROM DUAL) s
+         ON (t.id = s.id)
+         WHEN NOT MATCHED THEN
+           INSERT (id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue)
+           VALUES (:id, :title, :format, :innings_limit, :team_a, :team_a_short, :team_b, :team_b_short, :overs_limit, :status, :current_cycle, :last_seq, :venue)`,
+        {
+          id: m.id,
+          title: m.title,
+          format: m.format,
+          innings_limit: m.inningsLimit,
+          team_a: m.teamA,
+          team_a_short: m.teamAShort,
+          team_b: m.teamB,
+          team_b_short: m.teamBShort,
+          overs_limit: m.oversLimit,
+          status: m.status,
+          current_cycle: m.currentCycle,
+          last_seq: m.lastSeq,
+          venue: m.venue,
+        },
+        { autoCommit: true }
+      );
+    }
 
     // Seed admin user from env
     const adminEmail = (process.env.ADMIN_EMAIL || "admin@krikbuzz.live").toLowerCase();

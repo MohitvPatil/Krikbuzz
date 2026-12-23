@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -53,12 +54,15 @@ describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
       "dist",
       "cli.mjs"
     );
+    const hasProdBuild = fs.existsSync(
+      path.resolve(process.cwd(), ".next", "BUILD_ID")
+    );
     const logs: string[] = [];
     serverProc = spawn(process.execPath, [tsxEntry, "server.ts"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        NODE_ENV: "production",
+        NODE_ENV: hasProdBuild ? "production" : "development",
         PORT: String(TEST_PORT),
         HOST: "127.0.0.1",
         DB_MODE: "memory",
@@ -72,13 +76,13 @@ describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
     serverProc.stderr?.on("data", (d) => logs.push(d.toString()));
 
     try {
-      await waitForHealth(15000);
+      await waitForHealth(hasProdBuild ? 15000 : 40000);
     } catch (err) {
       throw new Error(
         `${(err as Error).message}\nServer logs:\n${logs.join("")}`
       );
     }
-  }, 20000);
+  }, 45000);
 
   afterAll(async () => {
     if (serverProc && !serverProc.killed) {

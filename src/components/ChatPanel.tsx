@@ -68,7 +68,7 @@ export function ChatPanel({
         <h3 className="text-xs font-bold uppercase tracking-wide text-gray-700">
           Fan Chat
         </h3>
-        <span className="text-[11px] text-gray-500">5 msg / 10s</span>
+        <span className="text-[11px] text-gray-500">Live room</span>
       </div>
 
       <div

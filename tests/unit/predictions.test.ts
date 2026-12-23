@@ -31,6 +31,8 @@ describe("AI Grounding & Refusal", () => {
   const match: MatchInfo = {
     id: "demo",
     title: "India vs Australia",
+    format: "T20",
+    inningsLimit: 2,
     teamA: "India",
     teamAShort: "IND",
     teamB: "Australia",

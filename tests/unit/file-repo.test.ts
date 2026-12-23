@@ -90,5 +90,13 @@ describe("FileRepository (/data persistence)", () => {
 
     const lb = await repo2.getLeaderboard("demo", 1);
     expect(lb[0].points).toBe(10);
+
+    const matches = await repo2.listMatches();
+    for (const fmt of ["T20", "ODI", "TEST"] as const) {
+      const inFmt = matches.filter((m) => m.format === fmt);
+      expect(inFmt.length).toBe(3);
+      expect(inFmt.filter((m) => m.status === "live").length).toBe(1);
+      expect(inFmt.filter((m) => m.status === "upcoming").length).toBe(2);
+    }
   });
 });

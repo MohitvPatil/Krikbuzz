@@ -6,8 +6,8 @@ dist/
 .env
 .env.local
 wallet/
-data/*.json
-data/*.tmp
+/data/*.json
+/data/*.tmp
 *.log
 coverage/
 plan.md

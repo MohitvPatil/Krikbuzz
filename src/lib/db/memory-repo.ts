@@ -17,6 +17,7 @@ import type {
   PushSubscriptionRecord,
   StoredUser,
 } from "./repository";
+import { DEFAULT_MATCHES } from "./seed";
 
 interface MemoryState {
   initialized: boolean;
@@ -55,20 +56,10 @@ export class MemoryRepository implements MatchRepository {
     if (state.initialized) return;
     state.initialized = true;
 
-    if (!state.matches.has("demo")) {
-      state.matches.set("demo", {
-        id: "demo",
-        title: "India vs Australia — T20 Live Demo",
-        teamA: "India",
-        teamAShort: "IND",
-        teamB: "Australia",
-        teamBShort: "AUS",
-        oversLimit: 5,
-        status: "live",
-        currentCycle: 1,
-        lastSeq: 0,
-        venue: "Wankhede Stadium, Mumbai",
-      });
+    for (const seedMatch of DEFAULT_MATCHES) {
+      if (!state.matches.has(seedMatch.id)) {
+        state.matches.set(seedMatch.id, { ...seedMatch });
+      }
     }
 
     const adminEmail = (

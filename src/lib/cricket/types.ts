@@ -1,5 +1,7 @@
 export type UserRole = "fan" | "admin";
 
+export type MatchFormat = "T20" | "ODI" | "TEST";
+
 export interface User {
   id: string;
   email: string;
@@ -98,6 +100,8 @@ export interface MatchScorecard {
 export interface MatchInfo {
   id: string;
   title: string;
+  format: MatchFormat;
+  inningsLimit: number;
   teamA: string;
   teamAShort: string;
   teamB: string;
@@ -107,6 +111,7 @@ export interface MatchInfo {
   currentCycle: number;
   lastSeq: number;
   venue: string | null;
+  scheduledAt?: string | null;
   scorecard?: MatchScorecard;
 }
 

@@ -1,3 +1,4 @@
+import { getRepository } from "@/lib/db";
 import { getMatchPubSub } from "@/lib/ws/pubsub";
 import { deliverBall } from "./deliver";
 
@@ -10,7 +11,7 @@ async function acquireDistributedTickLock(intervalMs: number): Promise<boolean> 
   const redis = getMatchPubSub().getRedisClient();
   if (!redis) return true;
   const instanceId = process.env.INSTANCE_ID || String(process.pid);
-  const lockTtl = Math.max(1000, intervalMs - 300);
+  const lockTtl = Math.max(1000, intervalMs - 500);
   try {
     const ok = await redis.set(
       "krikbuzz:demo:tick-lock",
@@ -32,9 +33,9 @@ export function startDemoSimulator(): void {
     return;
   }
 
-  const intervalMs = Math.min(
-    2800,
-    Math.max(1000, Number(process.env.DEMO_BALL_INTERVAL_MS || 2500))
+  const intervalMs = Math.max(
+    1000,
+    Number(process.env.DEMO_BALL_INTERVAL_MS || 25000)
   );
 
   const tick = async () => {
@@ -43,7 +44,12 @@ export function startDemoSimulator(): void {
     try {
       const hasLock = await acquireDistributedTickLock(intervalMs);
       if (hasLock) {
-        await deliverBall("demo");
+        const matches = await getRepository().listMatches();
+        for (const m of matches) {
+          if (m.status === "live") {
+            await deliverBall(m.id);
+          }
+        }
       }
     } catch (err) {
       console.error("[Demo Simulator] Tick error:", err);
@@ -52,7 +58,6 @@ export function startDemoSimulator(): void {
     }
   };
 
-  // Emit an initial ball quickly so first-time visitors see live play immediately
   setTimeout(() => {
     void tick();
   }, 800).unref();
@@ -63,7 +68,7 @@ export function startDemoSimulator(): void {
   globalForSim.__krikbuzzDemoTimer.unref();
 
   console.log(
-    `[Demo Simulator] Started for match 'demo' every ${intervalMs}ms`
+    `[Demo Simulator] Started for live matches every ${intervalMs}ms`
   );
 }
 

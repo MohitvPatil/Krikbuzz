@@ -60,6 +60,7 @@ export function PredictionsPanel({
   const currentOver = scorecard?.currentOver || 1;
   const activeStarted = scorecard?.activeOverStarted ?? false;
 
+  const inningsLimit = match.inningsLimit ?? (match.format === "TEST" ? 4 : 2);
   let targetInnings = currentInnings;
   let targetOver = activeStarted ? currentOver + 1 : currentOver;
   let isOpen = true;
@@ -67,8 +68,8 @@ export function PredictionsPanel({
   if (scorecard?.resultText) {
     isOpen = false;
   } else if (targetOver > match.oversLimit) {
-    if (currentInnings === 1) {
-      targetInnings = 2;
+    if (currentInnings < inningsLimit) {
+      targetInnings = currentInnings + 1;
       targetOver = 1;
     } else {
       isOpen = false;
@@ -137,7 +138,7 @@ export function PredictionsPanel({
       <div className="p-4">
         {!isOpen ? (
           <p className="rounded border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
-            Waiting for next innings or cycle to open predictions.
+            Predictions are closed for this match.
           </p>
         ) : (
           <>

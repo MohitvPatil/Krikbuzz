@@ -162,7 +162,7 @@ function deterministicFallbackAnswer(
   const q = question.toLowerCase();
 
   if (facts.recentBalls.length === 0) {
-    return "No deliveries have been bowled yet in the current match cycle, so match statistics are not available yet.";
+    return "Play has not started yet in this match, so statistics are not available yet.";
   }
 
   if (
@@ -252,7 +252,7 @@ export async function answerMatchQuestion(
   const facts = buildMatchFactContext(match, balls);
 
   if (balls.length === 0) {
-    return "No deliveries have been bowled yet in the current match cycle, so there is no match data to query yet.";
+    return "Play has not started yet in this match, so there is no match data to query yet.";
   }
 
   const ai = getGeminiClient();

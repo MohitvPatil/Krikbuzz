@@ -1,7 +1,9 @@
 import { computeScorecard, isLegalDelivery } from "@/lib/cricket/engine";
+import { getTeamLineup } from "@/lib/cricket/teams";
 import type {
   BallEvent,
   ExtrasType,
+  MatchFormat,
   MatchInfo,
   MatchScorecard,
 } from "@/lib/cricket/types";
@@ -17,96 +19,97 @@ export interface SimulateBallInput {
   wicketType?: string;
 }
 
-const TEAM_LINEUPS: Record<
-  string,
-  { batters: string[]; bowlers: string[] }
-> = {
-  India: {
-    batters: [
-      "Rohit Sharma",
-      "Yashasvi Jaiswal",
-      "Virat Kohli",
-      "Suryakumar Yadav",
-      "Rishabh Pant",
-      "Hardik Pandya",
-      "Ravindra Jadeja",
-      "Axar Patel",
-      "Kuldeep Yadav",
-      "Jasprit Bumrah",
-      "Arshdeep Singh",
-    ],
-    bowlers: [
-      "Jasprit Bumrah",
-      "Arshdeep Singh",
-      "Hardik Pandya",
-      "Axar Patel",
-      "Kuldeep Yadav",
-    ],
-  },
-  Australia: {
-    batters: [
-      "Travis Head",
-      "Mitchell Marsh",
-      "Glenn Maxwell",
-      "Marcus Stoinis",
-      "Tim David",
-      "Matthew Wade",
-      "Pat Cummins",
-      "Mitchell Starc",
-      "Adam Zampa",
-      "Josh Hazlewood",
-      "Nathan Ellis",
-    ],
-    bowlers: [
-      "Mitchell Starc",
-      "Josh Hazlewood",
-      "Pat Cummins",
-      "Adam Zampa",
-      "Glenn Maxwell",
-    ],
-  },
-};
-
-function getLineup(teamName: string) {
-  return (
-    TEAM_LINEUPS[teamName] || {
-      batters: Array.from({ length: 11 }, (_, i) => `${teamName} Batter ${i + 1}`),
-      bowlers: Array.from({ length: 5 }, (_, i) => `${teamName} Bowler ${i + 1}`),
-    }
-  );
-}
-
-function pickRandomOutcome(): Required<
+function pickRandomOutcome(
+  format: MatchFormat = "T20"
+): Required<
   Pick<
     SimulateBallInput,
     "runsBat" | "extrasType" | "extrasRuns" | "isWicket" | "wicketType"
   >
 > {
   const r = Math.random();
-  if (r < 0.28) {
+
+  if (format === "TEST") {
+    if (r < 0.68) {
+      return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.87) {
+      return { runsBat: 1, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.915) {
+      return { runsBat: 2, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.97) {
+      return { runsBat: 4, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.975) {
+      return { runsBat: 6, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.985) {
+      return { runsBat: 0, extrasType: "noball", extrasRuns: 1, isWicket: false, wicketType: "" };
+    }
+    const testWickets = ["caught behind", "caught slip", "bowled", "lbw"];
+    const wt = testWickets[Math.floor(Math.random() * testWickets.length)];
+    return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: true, wicketType: wt };
+  }
+
+  if (format === "ODI") {
+    if (r < 0.45) {
+      return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.79) {
+      return { runsBat: 1, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.87) {
+      return { runsBat: 2, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.95) {
+      return { runsBat: 4, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.97) {
+      return { runsBat: 6, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
+    }
+    if (r < 0.985) {
+      return { runsBat: 0, extrasType: "wide", extrasRuns: 1, isWicket: false, wicketType: "" };
+    }
+    const odiWickets = ["caught", "bowled", "lbw", "caught behind"];
+    const wt = odiWickets[Math.floor(Math.random() * odiWickets.length)];
+    return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: true, wicketType: wt };
+  }
+
+  // T20
+  if (r < 0.30) {
     return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
   }
-  if (r < 0.62) {
+  if (r < 0.64) {
     return { runsBat: 1, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
   }
   if (r < 0.74) {
     return { runsBat: 2, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
   }
-  if (r < 0.87) {
+  if (r < 0.875) {
     return { runsBat: 4, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
   }
-  if (r < 0.93) {
+  if (r < 0.935) {
     return { runsBat: 6, extrasType: "none", extrasRuns: 0, isWicket: false, wicketType: "" };
   }
-  if (r < 0.96) {
+  if (r < 0.962) {
     return { runsBat: 0, extrasType: "wide", extrasRuns: 1, isWicket: false, wicketType: "" };
   }
   if (r < 0.975) {
     return { runsBat: 1, extrasType: "noball", extrasRuns: 1, isWicket: false, wicketType: "" };
   }
-  const wicketTypes = ["caught", "bowled", "lbw", "caught behind"];
-  const wt = wicketTypes[Math.floor(Math.random() * wicketTypes.length)];
+  const t20Wickets = ["caught", "bowled", "lbw", "caught behind"];
+  const wt = t20Wickets[Math.floor(Math.random() * t20Wickets.length)];
   return { runsBat: 0, extrasType: "none", extrasRuns: 0, isWicket: true, wicketType: wt };
+}
+
+function chooseBowler(bowlingLineup: string[], over: number): string {
+  // Realistic 2-bowler spells: pair 0&1 for first 6 overs, 2&3 for next 6, 4&1/0 afterwards
+  const block = Math.floor((over - 1) / 6);
+  const pairStart = (block * 2) % bowlingLineup.length;
+  const pairSecond = (pairStart + 1) % bowlingLineup.length;
+  return over % 2 === 1 ? bowlingLineup[pairStart] : bowlingLineup[pairSecond];
 }
 
 function deriveNextParticipants(
@@ -124,11 +127,13 @@ function deriveNextParticipants(
   bowler: string;
 } {
   const innings = scorecard.currentInnings;
-  const battingTeam = innings === 1 ? match.teamA : match.teamB;
-  const bowlingTeam = innings === 1 ? match.teamB : match.teamA;
+  const format = match.format || "T20";
+  const isOddInnings = innings % 2 === 1;
+  const battingTeam = isOddInnings ? match.teamA : match.teamB;
+  const bowlingTeam = isOddInnings ? match.teamB : match.teamA;
 
-  const battingLineup = getLineup(battingTeam).batters;
-  const bowlingLineup = getLineup(bowlingTeam).bowlers;
+  const battingLineup = getTeamLineup(battingTeam, format).batters;
+  const bowlingLineup = getTeamLineup(bowlingTeam, format).bowlers;
 
   const innBalls = cycleBalls
     .filter((b) => b.innings === innings)
@@ -139,8 +144,7 @@ function deriveNextParticipants(
   const over = Math.floor(legalCount / 6) + 1;
   const currentOverLegal = legalCount % 6;
 
-  // Bowler rotates by over index
-  const bowler = bowlingLineup[(over - 1) % bowlingLineup.length];
+  const bowler = chooseBowler(bowlingLineup, over);
 
   if (innBalls.length === 0) {
     return {
@@ -159,7 +163,6 @@ function deriveNextParticipants(
   let striker = prev.batsman;
   let nonStriker = prev.nonStriker;
 
-  // Determine next batter index if previous ball was a wicket
   const dismissedSet = new Set(
     innBalls
       .filter((b) => b.isWicket)
@@ -168,7 +171,8 @@ function deriveNextParticipants(
   const nextBatter =
     battingLineup.find(
       (name) => name !== striker && name !== nonStriker && !dismissedSet.has(name)
-    ) || battingLineup[Math.min(dismissedSet.size + 1, battingLineup.length - 1)];
+    ) ||
+    battingLineup[Math.min(dismissedSet.size + 1, battingLineup.length - 1)];
 
   if (prev.isWicket) {
     const outPlayer = prev.dismissedPlayer || prev.batsman;
@@ -179,14 +183,17 @@ function deriveNextParticipants(
     }
   }
 
-  // Rotate strike on odd runs scored off bat / byes / legbyes
   const runningRuns =
-    prev.extrasType === "wide" ? Math.max(0, prev.extrasRuns - 1) : prev.runsBat + (prev.extrasType === "bye" || prev.extrasType === "legbye" ? prev.extrasRuns : 0);
+    prev.extrasType === "wide"
+      ? Math.max(0, prev.extrasRuns - 1)
+      : prev.runsBat +
+        (prev.extrasType === "bye" || prev.extrasType === "legbye"
+          ? prev.extrasRuns
+          : 0);
   if (runningRuns % 2 === 1) {
     [striker, nonStriker] = [nonStriker, striker];
   }
 
-  // Rotate strike at end of completed over
   if (prev.isLegal && prev.ballInOver === 6) {
     [striker, nonStriker] = [nonStriker, striker];
   }
@@ -218,9 +225,9 @@ export async function deliverBall(
   let cycleBalls = await repo.getCycleBalls(matchId, match.currentCycle);
   let scorecard = computeScorecard(match, cycleBalls);
 
-  // If match is over (2nd innings completed or target chased), start next cycle seamlessly
-  const inn2 = scorecard.innings.find((i) => i.innings === 2);
-  if (inn2?.completed || scorecard.resultText) {
+  const inningsLimit = match.inningsLimit ?? (match.format === "TEST" ? 4 : 2);
+  const finalInn = scorecard.innings.find((i) => i.innings === inningsLimit);
+  if (finalInn?.completed || scorecard.resultText) {
     match = await repo.advanceMatchCycle(matchId);
     cycleBalls = [];
     scorecard = computeScorecard(match, cycleBalls);
@@ -234,7 +241,7 @@ export async function deliverBall(
 
   const state = deriveNextParticipants(match, scorecard, cycleBalls);
   const outcome = {
-    ...pickRandomOutcome(),
+    ...pickRandomOutcome(match.format || "T20"),
     ...(input || {}),
   };
 
@@ -276,7 +283,6 @@ export async function deliverBall(
   const updatedBalls = [...cycleBalls, ball];
   const updatedScorecard = computeScorecard(match, updatedBalls);
 
-  // Immediately fan out ball over WebSocket (< 1s SLA)
   await hub.publishEvent(matchId, {
     type: "ball",
     seq: ball.seq,
@@ -285,7 +291,6 @@ export async function deliverBall(
     scorecard: updatedScorecard,
   });
 
-  // Check if over just completed or innings ended during this over -> score predictions
   const activeInn = updatedScorecard.innings.find(
     (i) => i.innings === ball.innings
   );
@@ -315,7 +320,6 @@ export async function deliverBall(
     }
   }
 
-  // Trigger non-blocking post-ball hooks (AI commentary, innings summary, wicket push)
   const hooks = getPostBallHooks();
   if (hooks.onCommentary) {
     void hooks.onCommentary(ball, updatedScorecard).catch((err) => {

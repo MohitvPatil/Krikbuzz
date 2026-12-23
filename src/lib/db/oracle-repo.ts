@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import oracledb from "oracledb";
-import type {
+import {
   BallEvent,
   ChatMessage,
   ExtrasType,
   InningsSummary,
   LeaderboardEntry,
+  MatchFormat,
   MatchInfo,
   PredictionBucket,
   PredictionRecord,
@@ -21,6 +22,7 @@ import type {
   StoredUser,
 } from "./repository";
 import { SCHEMA_STATEMENTS } from "./schema";
+import { DEFAULT_MATCHES } from "./seed";
 
 const ALREADY_EXISTS_CODES = new Set([955, 1430, 2261, 2260]);
 
@@ -62,9 +64,16 @@ function mapBallRow(row: Record<string, unknown>): BallEvent {
 }
 
 function mapMatchRow(row: Record<string, unknown>): MatchInfo {
+  const format = (row.FORMAT ? String(row.FORMAT) : "T20") as MatchFormat;
   return {
     id: String(row.ID),
     title: String(row.TITLE),
+    format,
+    inningsLimit: row.INNINGS_LIMIT
+      ? Number(row.INNINGS_LIMIT)
+      : format === "TEST"
+        ? 4
+        : 2,
     teamA: String(row.TEAM_A),
     teamAShort: String(row.TEAM_A_SHORT),
     teamB: String(row.TEAM_B),
@@ -99,16 +108,32 @@ export class OracleRepository implements MatchRepository {
         }
       }
 
-      await conn.execute(
-        `MERGE INTO matches m
-         USING (SELECT 'demo' AS id FROM DUAL) s
-         ON (m.id = s.id)
-         WHEN NOT MATCHED THEN
-           INSERT (id, title, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue)
-           VALUES ('demo', 'India vs Australia — T20 Live Demo', 'India', 'IND', 'Australia', 'AUS', 5, 'live', 1, 0, 'Wankhede Stadium, Mumbai')`,
-        {},
-        { autoCommit: true }
-      );
+      for (const m of DEFAULT_MATCHES) {
+        await conn.execute(
+          `MERGE INTO matches t
+           USING (SELECT :id AS id FROM DUAL) s
+           ON (t.id = s.id)
+           WHEN NOT MATCHED THEN
+             INSERT (id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue)
+             VALUES (:id, :title, :format, :innings_limit, :team_a, :team_a_short, :team_b, :team_b_short, :overs_limit, :status, :current_cycle, :last_seq, :venue)`,
+          {
+            id: m.id,
+            title: m.title,
+            format: m.format,
+            innings_limit: m.inningsLimit,
+            team_a: m.teamA,
+            team_a_short: m.teamAShort,
+            team_b: m.teamB,
+            team_b_short: m.teamBShort,
+            overs_limit: m.oversLimit,
+            status: m.status,
+            current_cycle: m.currentCycle,
+            last_seq: m.lastSeq,
+            venue: m.venue,
+          },
+          { autoCommit: true }
+        );
+      }
 
       const adminEmail = (
         process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
@@ -215,7 +240,7 @@ export class OracleRepository implements MatchRepository {
   async listMatches(): Promise<MatchInfo[]> {
     await this.ensureInitialized();
     const rows = await queryRows<Record<string, unknown>>(
-      `SELECT id, title, team_a, team_a_short, team_b, team_b_short,
+      `SELECT id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short,
               overs_limit, status, current_cycle, last_seq, venue
        FROM matches
        ORDER BY CASE WHEN id = 'demo' THEN 0 ELSE 1 END, created_at DESC`
@@ -226,7 +251,7 @@ export class OracleRepository implements MatchRepository {
   async getMatchById(id: string): Promise<MatchInfo | null> {
     await this.ensureInitialized();
     const rows = await queryRows<Record<string, unknown>>(
-      `SELECT id, title, team_a, team_a_short, team_b, team_b_short,
+      `SELECT id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short,
               overs_limit, status, current_cycle, last_seq, venue
        FROM matches
        WHERE id = :id`,

@@ -1,5 +1,4 @@
 import type { IncomingMessage } from "node:http";
-import { parse } from "node:url";
 import type { WebSocket } from "ws";
 import type {
   BallEvent,
@@ -125,9 +124,9 @@ export class WsHub {
   async handleConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
     await this.start();
 
-    const parsed = parse(req.url || "/", true);
-    const matchId = String(parsed.query.matchId || "demo").trim() || "demo";
-    const rawSince = Number(parsed.query.since ?? 0);
+    const parsedUrl = new URL(req.url || "/", "http://localhost");
+    const matchId = parsedUrl.searchParams.get("matchId")?.trim() || "demo";
+    const rawSince = Number(parsedUrl.searchParams.get("since") ?? 0);
     const since =
       Number.isFinite(rawSince) && rawSince >= 0 ? Math.floor(rawSince) : 0;
 

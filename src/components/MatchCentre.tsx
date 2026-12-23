@@ -1,19 +1,36 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Bell, BellOff, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { useMatchLive } from "@/hooks/useMatchSocket";
-import type { AuthUser, MatchInfo } from "@/lib/cricket/types";
+import type { AuthUser, MatchFormat, MatchInfo } from "@/lib/cricket/types";
 import { AskMatch } from "./AskMatch";
 import { AuthModal } from "./AuthModal";
 import { BallFeed } from "./BallFeed";
 import { ChatPanel } from "./ChatPanel";
 import { Leaderboard } from "./Leaderboard";
 import { PredictionsPanel } from "./PredictionsPanel";
-import { Scoreboard } from "./Scoreboard";
+import {
+  FullScorecard,
+  InningsSummaryCard,
+  Scoreboard,
+} from "./Scoreboard";
 
-type MobileTab = "live" | "predict" | "chat" | "ask";
+type MatchSection = "summary" | "scorecard" | "commentary";
+
+const FORMAT_SECTIONS: Array<{ key: MatchFormat; label: string }> = [
+  { key: "T20", label: "T20" },
+  { key: "ODI", label: "ODI" },
+  { key: "TEST", label: "Test" },
+];
+
+const MATCH_SECTIONS: Array<{ key: MatchSection; label: string }> = [
+  { key: "summary", label: "Summary" },
+  { key: "scorecard", label: "Scorecard" },
+  { key: "commentary", label: "Commentary" },
+];
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -26,7 +43,16 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
+export function MatchCentre({
+  matchId = "demo",
+  initialMatch = null,
+  initialMatches = [],
+}: {
+  matchId?: string;
+  initialMatch?: MatchInfo | null;
+  initialMatches?: MatchInfo[];
+}) {
+  const router = useRouter();
   const {
     match,
     scorecard,
@@ -39,16 +65,15 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
     error,
     refreshLeaderboard,
     retry,
-  } = useMatchLive(matchId);
+  } = useMatchLive(matchId, initialMatch);
 
-  const [tab, setTab] = useState<MobileTab>("live");
-  const [showFullScorecard, setShowFullScorecard] = useState(false);
+  const [section, setSection] = useState<MatchSection>("summary");
   const [authOpen, setAuthOpen] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
-  const [allMatches, setAllMatches] = useState<MatchInfo[]>([]);
+  const [allMatches, setAllMatches] = useState<MatchInfo[]>(initialMatches);
   const [simBusy, setSimBusy] = useState(false);
 
   useEffect(() => {
@@ -165,6 +190,18 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
     }
   }
 
+  const activeFormat: MatchFormat =
+    match?.format ||
+    allMatches.find((m) => m.id === matchId)?.format ||
+    (matchId.startsWith("odi")
+      ? "ODI"
+      : matchId.startsWith("test")
+        ? "TEST"
+        : "T20");
+  const formatMatches = allMatches.filter(
+    (m) => (m.format || "T20") === activeFormat
+  );
+
   return (
     <div className="min-h-screen bg-[#f2f4f7] text-gray-900">
       {/* Simple Top Header */}
@@ -182,9 +219,9 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
           <div className="flex items-center gap-2.5">
             <span className="rounded bg-[#00634c] px-2 py-0.5 text-[11px] font-semibold">
               {connectionState === "live" && "Live"}
-              {connectionState === "reconnecting" && "Syncing..."}
+              {connectionState === "reconnecting" && "Updating..."}
               {connectionState === "offline" && "Offline"}
-              {connectionState === "loading" && "Connecting..."}
+              {connectionState === "loading" && "Loading..."}
               {connectionState === "error" && "Disconnected"}
             </span>
 
@@ -236,33 +273,90 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
       </header>
 
       <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4">
-        {allMatches.length > 1 && (
-          <div className="mb-3 flex items-center gap-2 overflow-x-auto rounded border border-gray-300 bg-white px-3 py-2 text-xs">
-            <span className="shrink-0 font-bold uppercase text-gray-500">
-              Matches:
-            </span>
-            <div className="flex items-center divide-x divide-gray-200">
-              {allMatches.map((m) => (
-                <Link
-                  key={m.id}
-                  href={m.id === "demo" ? "/" : `/matches/${m.id}`}
-                  className={`shrink-0 px-3 py-0.5 font-semibold ${
-                    m.id === matchId
-                      ? "text-[#007a5e] underline underline-offset-4"
-                      : "text-gray-700 hover:text-gray-900"
+        {/* Format Sections: move between T20, ODI, and Test (3 matches per format) */}
+        <section
+          aria-label="Cricket format sections"
+          className="mb-3 rounded-md border border-gray-300 bg-white"
+        >
+          <div className="grid grid-cols-3 divide-x divide-gray-200">
+            {FORMAT_SECTIONS.map((fmt) => {
+              const firstInFormat = allMatches.find(
+                (m) => (m.format || "T20") === fmt.key
+              );
+              const isCurrent = activeFormat === fmt.key;
+              return (
+                <button
+                  key={fmt.key}
+                  type="button"
+                  onClick={() => {
+                    if (firstInFormat) {
+                      router.push(
+                        firstInFormat.id === "demo"
+                          ? "/"
+                          : `/matches/${firstInFormat.id}`
+                      );
+                    }
+                  }}
+                  disabled={!firstInFormat}
+                  aria-current={isCurrent ? "page" : undefined}
+                  className={`py-2 text-xs font-bold tracking-wide transition ${
+                    isCurrent
+                      ? "bg-[#007a5e] text-white"
+                      : firstInFormat
+                        ? "text-gray-700 hover:bg-gray-50"
+                        : "cursor-not-allowed text-gray-400"
                   }`}
                 >
-                  {m.teamAShort} vs {m.teamBShort}
-                </Link>
-              ))}
-            </div>
+                  {fmt.label}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          {formatMatches.length > 0 && (
+            <div className="grid grid-cols-1 divide-y divide-gray-200 border-t border-gray-200 bg-gray-50 text-xs sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              {formatMatches.map((m) => {
+                const isSelected = m.id === matchId;
+                return (
+                  <Link
+                    key={m.id}
+                    href={m.id === "demo" ? "/" : `/matches/${m.id}`}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 transition ${
+                      isSelected
+                        ? "bg-white font-bold text-[#007a5e]"
+                        : "text-gray-700 hover:bg-white"
+                    }`}
+                  >
+                    <span className="truncate">
+                      {m.teamAShort} vs {m.teamBShort}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        m.status === "live"
+                          ? "border border-red-200 bg-red-50 text-red-700"
+                          : "border border-gray-200 bg-gray-100 text-gray-600"
+                      }`}
+                    >
+                      {m.status === "live"
+                        ? "Live"
+                        : m.scheduledAt
+                          ? new Date(m.scheduledAt).toLocaleDateString(
+                              undefined,
+                              { month: "short", day: "numeric" }
+                            )
+                          : "Scheduled"}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {user?.role === "admin" && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded border border-gray-300 bg-white px-3 py-2 text-xs">
-            <span className="font-bold uppercase text-gray-600">
-              Admin Simulate:
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2.5 text-xs">
+            <span className="font-bold uppercase tracking-wide text-gray-700">
+              Match Scorer:
             </span>
             {(
               [
@@ -270,8 +364,24 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
                 ["1 Run", { runsBat: 1, extrasType: "none", isWicket: false }],
                 ["Four", { runsBat: 4, extrasType: "none", isWicket: false }],
                 ["Six", { runsBat: 6, extrasType: "none", isWicket: false }],
-                ["Wide", { runsBat: 0, extrasType: "wide", extrasRuns: 1, isWicket: false }],
-                ["Wicket", { runsBat: 0, extrasType: "none", isWicket: true, wicketType: "bowled" }],
+                [
+                  "Wide",
+                  {
+                    runsBat: 0,
+                    extrasType: "wide",
+                    extrasRuns: 1,
+                    isWicket: false,
+                  },
+                ],
+                [
+                  "Wicket",
+                  {
+                    runsBat: 0,
+                    extrasType: "none",
+                    isWicket: true,
+                    wicketType: "bowled",
+                  },
+                ],
               ] as const
             ).map(([label, payload]) => (
               <button
@@ -290,7 +400,7 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
         {isOfflineCache && (
           <div
             role="status"
-            className="mb-3 flex items-center justify-between rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            className="mb-3 flex items-center justify-between rounded-md border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
           >
             <span className="inline-flex items-center gap-1.5">
               <WifiOff className="h-3.5 w-3.5" />
@@ -307,16 +417,14 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
         )}
 
         {pushStatusMsg && (
-          <div className="mb-3 rounded border border-gray-300 bg-white px-3 py-2 text-xs text-gray-800">
+          <div className="mb-3 rounded-md border border-gray-300 bg-white px-4 py-2.5 text-xs text-gray-800">
             {pushStatusMsg}
           </div>
         )}
 
         {connectionState === "loading" && !match && (
-          <div className="space-y-3">
-            <div className="h-36 rounded-md border border-gray-200 bg-white p-4 text-sm text-gray-500">
-              Loading match centre...
-            </div>
+          <div className="rounded-md border border-gray-300 bg-white p-4 text-sm text-gray-500">
+            Loading match centre...
           </div>
         )}
 
@@ -338,60 +446,47 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
 
         {match && (
           <div className="space-y-4">
-            <Scoreboard
-              match={match}
-              scorecard={scorecard}
-              summaries={summaries}
-              showFullScorecard={showFullScorecard}
-              onToggleFullScorecard={() =>
-                setShowFullScorecard((prev) => !prev)
-              }
-            />
+            <Scoreboard match={match} scorecard={scorecard} balls={balls} />
 
-            {/* Mobile Tab Navigation */}
+            {/* Match Sections: Summary | Scorecard | Commentary */}
             <nav
-              aria-label="Match centre sections"
-              className="grid grid-cols-4 divide-x divide-gray-200 overflow-hidden rounded-md border border-gray-300 bg-white lg:hidden"
+              aria-label="Match view sections"
+              className="grid grid-cols-3 divide-x divide-gray-200 overflow-hidden rounded-md border border-gray-300 bg-white"
             >
-              {(
-                [
-                  ["live", "Live"],
-                  ["predict", "Predict"],
-                  ["chat", "Chat"],
-                  ["ask", "Ask Match"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTab(key)}
-                  aria-current={tab === key ? "page" : undefined}
-                  className={`py-2 text-xs font-semibold ${
-                    tab === key
-                      ? "bg-[#007a5e] text-white"
-                      : "text-gray-700 hover:bg-gray-50"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              {MATCH_SECTIONS.map((item) => {
+                const isActive = section === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setSection(item.key)}
+                    aria-current={isActive ? "page" : undefined}
+                    className={`py-2.5 text-xs font-bold tracking-wide transition ${
+                      isActive
+                        ? "bg-[#007a5e] text-white"
+                        : "text-gray-700 hover:bg-gray-50"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </nav>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div
-                className={`lg:col-span-7 ${
-                  tab === "live" ? "block" : "hidden lg:block"
-                }`}
-              >
-                <BallFeed balls={balls} />
-              </div>
+            {section === "summary" && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="space-y-4 lg:col-span-7">
+                  <InningsSummaryCard summaries={summaries} />
+                  <ChatPanel
+                    matchId={match.id}
+                    messages={chat}
+                    token={token}
+                    user={user}
+                    onRequireAuth={() => setAuthOpen(true)}
+                  />
+                </div>
 
-              <div className="space-y-4 lg:col-span-5">
-                <div
-                  className={
-                    tab === "predict" ? "space-y-4" : "hidden space-y-4 lg:block"
-                  }
-                >
+                <div className="space-y-4 lg:col-span-5">
                   <PredictionsPanel
                     match={match}
                     scorecard={scorecard}
@@ -400,17 +495,45 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
                     onRequireAuth={() => setAuthOpen(true)}
                     onPredictionSubmitted={() => void refreshLeaderboard()}
                   />
+                  <AskMatch matchId={match.id} />
                   <Leaderboard
                     entries={leaderboard}
                     currentUserId={user?.id}
                   />
                 </div>
+              </div>
+            )}
 
-                <div className={tab === "ask" ? "block" : "hidden lg:block"}>
-                  <AskMatch matchId={match.id} />
+            {section === "scorecard" && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="lg:col-span-8">
+                  <FullScorecard scorecard={scorecard} />
                 </div>
+                <div className="space-y-4 lg:col-span-4">
+                  <AskMatch matchId={match.id} />
+                  <Leaderboard
+                    entries={leaderboard}
+                    currentUserId={user?.id}
+                  />
+                </div>
+              </div>
+            )}
 
-                <div className={tab === "chat" ? "block" : "hidden lg:block"}>
+            {section === "commentary" && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <BallFeed balls={balls} />
+                </div>
+                <div className="space-y-4 lg:col-span-5">
+                  <PredictionsPanel
+                    match={match}
+                    scorecard={scorecard}
+                    token={token}
+                    user={user}
+                    onRequireAuth={() => setAuthOpen(true)}
+                    onPredictionSubmitted={() => void refreshLeaderboard()}
+                  />
+                  <AskMatch matchId={match.id} />
                   <ChatPanel
                     matchId={match.id}
                     messages={chat}
@@ -420,7 +543,7 @@ export function MatchCentre({ matchId = "demo" }: { matchId?: string }) {
                   />
                 </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </main>

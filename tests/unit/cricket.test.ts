@@ -9,6 +9,8 @@ import type { BallEvent, MatchInfo } from "@/lib/cricket/types";
 const sampleMatch: MatchInfo = {
   id: "demo",
   title: "India vs Australia",
+  format: "T20",
+  inningsLimit: 2,
   teamA: "India",
   teamAShort: "IND",
   teamB: "Australia",
@@ -108,5 +110,53 @@ describe("Cricket Domain Engine", () => {
     expect(starc.overs).toBe("0.3");
     expect(starc.runsConceded).toBe(11);
     expect(starc.wickets).toBe(1);
+  });
+
+  it("supports 4-innings Test match target computation", () => {
+    const testMatch: MatchInfo = {
+      ...sampleMatch,
+      id: "test-live",
+      format: "TEST",
+      inningsLimit: 4,
+      oversLimit: 1,
+    };
+
+    // 1-over-per-innings miniature Test: Inn1=10, Inn2=6, Inn3=8 -> Inn4 target = (10+8)-6+1 = 13
+    const balls: BallEvent[] = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeBall({
+          seq: i + 1,
+          innings: 1,
+          ballInOver: i + 1,
+          runsBat: i === 0 ? 10 : 0,
+          totalRuns: i === 0 ? 10 : 0,
+        })
+      ),
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeBall({
+          seq: 7 + i,
+          innings: 2,
+          ballInOver: i + 1,
+          battingTeam: "Australia",
+          bowlingTeam: "India",
+          runsBat: i === 0 ? 6 : 0,
+          totalRuns: i === 0 ? 6 : 0,
+        })
+      ),
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeBall({
+          seq: 13 + i,
+          innings: 3,
+          ballInOver: i + 1,
+          runsBat: i === 0 ? 8 : 0,
+          totalRuns: i === 0 ? 8 : 0,
+        })
+      ),
+    ];
+
+    const sc = computeScorecard(testMatch, balls);
+    expect(sc.innings.length).toBe(3);
+    expect(sc.currentInnings).toBe(4);
+    expect(sc.target).toBe(13);
   });
 });

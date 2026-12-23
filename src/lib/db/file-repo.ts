@@ -19,6 +19,7 @@ import type {
   PushSubscriptionRecord,
   StoredUser,
 } from "./repository";
+import { DEFAULT_MATCHES } from "./seed";
 
 interface FileDbState {
   initialized: boolean;
@@ -147,38 +148,51 @@ export class FileRepository implements MatchRepository {
     );
 
     let matchesChanged = false;
-    if (!state.matches.some((m) => m.id === "demo")) {
-      state.matches.unshift({
-        id: "demo",
-        title: "India vs Australia — T20 Live Demo",
-        teamA: "India",
-        teamAShort: "IND",
-        teamB: "Australia",
-        teamBShort: "AUS",
-        oversLimit: 5,
-        status: "live",
-        currentCycle: 1,
-        lastSeq: 0,
-        venue: "Wankhede Stadium, Mumbai",
-      });
+
+    // Backfill format & inningsLimit on any existing matches and drop obsolete empty practice entry
+    const filteredMatches = state.matches.filter(
+      (m) => !(m.id === "ind-eng-2" && m.lastSeq === 0)
+    );
+    if (filteredMatches.length !== state.matches.length) {
+      state.matches = filteredMatches;
       matchesChanged = true;
     }
 
-    if (!state.matches.some((m) => m.id === "ind-eng-2")) {
-      state.matches.push({
-        id: "ind-eng-2",
-        title: "India vs England — Practice T20",
-        teamA: "India",
-        teamAShort: "IND",
-        teamB: "England",
-        teamBShort: "ENG",
-        oversLimit: 5,
-        status: "live",
-        currentCycle: 1,
-        lastSeq: 0,
-        venue: "M. Chinnaswamy Stadium, Bengaluru",
-      });
-      matchesChanged = true;
+    for (const existing of state.matches) {
+      const seed = DEFAULT_MATCHES.find((s) => s.id === existing.id);
+      if (!existing.format) {
+        existing.format = seed?.format || "T20";
+        matchesChanged = true;
+      }
+      if (!existing.inningsLimit) {
+        existing.inningsLimit =
+          seed?.inningsLimit ?? (existing.format === "TEST" ? 4 : 2);
+        matchesChanged = true;
+      }
+      if (existing.scheduledAt === undefined) {
+        existing.scheduledAt = seed?.scheduledAt ?? null;
+        matchesChanged = true;
+      }
+      if (
+        existing.id === "demo" &&
+        seed &&
+        existing.oversLimit === 5 &&
+        seed.oversLimit === 20
+      ) {
+        existing.oversLimit = 20;
+        matchesChanged = true;
+      }
+      if (existing.id === "demo" && existing.title.includes("Demo")) {
+        existing.title = "India vs Australia";
+        matchesChanged = true;
+      }
+    }
+
+    for (const seedMatch of DEFAULT_MATCHES) {
+      if (!state.matches.some((m) => m.id === seedMatch.id)) {
+        state.matches.push({ ...seedMatch });
+        matchesChanged = true;
+      }
     }
 
     if (matchesChanged) {

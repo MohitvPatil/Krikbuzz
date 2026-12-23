@@ -84,7 +84,6 @@ export function computeInningsScorecard(
     const batter = ensureBatter(ball.batsman);
     ensureBatter(ball.nonStriker);
 
-    // Wides do not count as a ball faced by the batter
     if (ball.extrasType !== "wide") {
       batter.balls += 1;
     }
@@ -110,7 +109,6 @@ export function computeInningsScorecard(
       bowler.legalBalls += 1;
       bowler.overs = formatOvers(bowler.legalBalls);
     }
-    // Byes and legbyes are not charged to the bowler
     if (ball.extrasType !== "bye" && ball.extrasType !== "legbye") {
       bowler.runsConceded += ball.totalRuns;
     }
@@ -146,9 +144,15 @@ export function computeInningsScorecard(
 }
 
 export function computeScorecard(
-  match: Pick<MatchInfo, "id" | "oversLimit" | "currentCycle" | "teamA" | "teamB">,
+  match: Pick<
+    MatchInfo,
+    "id" | "oversLimit" | "currentCycle" | "teamA" | "teamB"
+  > &
+    Partial<Pick<MatchInfo, "format" | "inningsLimit">>,
   allBalls: BallEvent[]
 ): MatchScorecard {
+  const inningsLimit =
+    match.inningsLimit ?? (match.format === "TEST" ? 4 : 2);
   const cycleBalls = allBalls
     .filter((b) => b.cycleId === match.currentCycle)
     .sort((a, b) => a.seq - b.seq);
@@ -188,22 +192,36 @@ export function computeScorecard(
     };
   }
 
-  const inn1 = computeInningsScorecard(1, cycleBalls, match.oversLimit, null);
-  const target = inn1 ? inn1.runs + 1 : null;
-  const inn2 = computeInningsScorecard(2, cycleBalls, match.oversLimit, target);
-
   const inningsList: InningsScorecard[] = [];
-  if (inn1) inningsList.push(inn1);
-  if (inn2) inningsList.push(inn2);
+  for (let i = 1; i <= inningsLimit; i++) {
+    let targetForInn: number | null = null;
+    if (inningsLimit === 2 && i === 2 && inningsList[0]?.completed) {
+      targetForInn = inningsList[0].runs + 1;
+    } else if (
+      inningsLimit === 4 &&
+      i === 4 &&
+      inningsList[0] &&
+      inningsList[1] &&
+      inningsList[2]?.completed
+    ) {
+      targetForInn =
+        inningsList[0].runs + inningsList[2].runs - inningsList[1].runs + 1;
+    }
+    const inn = computeInningsScorecard(
+      i,
+      cycleBalls,
+      match.oversLimit,
+      targetForInn
+    );
+    if (inn) inningsList.push(inn);
+    else break;
+  }
 
-  const activeInnings =
-    inn2 || (inn1?.completed ? null : inn1) || inn1!;
+  const latestInnings = inningsList[inningsList.length - 1];
+  let currentInnings = latestInnings.innings;
+  let currentOver = Math.floor(latestInnings.legalBalls / 6) + 1;
+  let activeOverStarted = latestInnings.legalBalls % 6 !== 0;
 
-  let currentInnings = activeInnings.innings;
-  let currentOver = Math.floor(activeInnings.legalBalls / 6) + 1;
-  let activeOverStarted = activeInnings.legalBalls % 6 !== 0;
-
-  // Check if there is an illegal delivery already bowled in the upcoming over
   const latestBall = cycleBalls[cycleBalls.length - 1];
   if (
     latestBall.innings === currentInnings &&
@@ -213,33 +231,78 @@ export function computeScorecard(
     activeOverStarted = true;
   }
 
-  if (inn1?.completed && !inn2) {
-    currentInnings = 2;
-    currentOver = 1;
-    activeOverStarted = false;
-  }
-
+  let target: number | null = null;
   let requiredRuns: number | null = null;
   let ballsRemaining: number | null = null;
   let requiredRunRate: number | null = null;
   let resultText: string | null = null;
 
-  if (inn1?.completed && inn2 && target !== null) {
-    const maxBalls = match.oversLimit * 6;
-    ballsRemaining = Math.max(0, maxBalls - inn2.legalBalls);
-    requiredRuns = Math.max(0, target - inn2.runs);
-    if (inn2.runs >= target) {
-      const wicketsLeft = 10 - inn2.wickets;
-      resultText = `${inn2.battingTeam} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? "" : "s"}`;
-    } else if (inn2.completed) {
-      if (inn2.runs === inn1.runs) {
-        resultText = "Match tied!";
+  if (inningsLimit === 2) {
+    const inn1 = inningsList[0];
+    const inn2 = inningsList[1];
+    if (inn1?.completed) {
+      target = inn1.runs + 1;
+      if (!inn2) {
+        currentInnings = 2;
+        currentOver = 1;
+        activeOverStarted = false;
       } else {
-        const margin = inn1.runs - inn2.runs;
-        resultText = `${inn1.battingTeam} won by ${margin} run${margin === 1 ? "" : "s"}`;
+        const maxBalls = match.oversLimit * 6;
+        ballsRemaining = Math.max(0, maxBalls - inn2.legalBalls);
+        requiredRuns = Math.max(0, target - inn2.runs);
+        if (inn2.runs >= target) {
+          const wicketsLeft = 10 - inn2.wickets;
+          resultText = `${inn2.battingTeam} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? "" : "s"}`;
+        } else if (inn2.completed) {
+          if (inn2.runs === inn1.runs) {
+            resultText = "Match tied!";
+          } else {
+            const margin = inn1.runs - inn2.runs;
+            resultText = `${inn1.battingTeam} won by ${margin} run${margin === 1 ? "" : "s"}`;
+          }
+        } else if (ballsRemaining > 0) {
+          requiredRunRate = Number(
+            ((requiredRuns * 6) / ballsRemaining).toFixed(2)
+          );
+        }
       }
-    } else if (ballsRemaining > 0) {
-      requiredRunRate = Number(((requiredRuns * 6) / ballsRemaining).toFixed(2));
+    }
+  } else {
+    // 4-innings Test match logic
+    const [inn1, inn2, inn3, inn4] = inningsList;
+    if (latestInnings.completed && latestInnings.innings < inningsLimit) {
+      if (inn3?.completed && inn1.runs + inn3.runs < inn2.runs) {
+        const margin = inn2.runs - (inn1.runs + inn3.runs);
+        resultText = `${inn2.battingTeam} won by an innings and ${margin} runs`;
+      } else {
+        currentInnings = latestInnings.innings + 1;
+        currentOver = 1;
+        activeOverStarted = false;
+      }
+    }
+    if (inn1 && inn2 && inn3?.completed) {
+      const computedTarget = inn1.runs + inn3.runs - inn2.runs + 1;
+      if (computedTarget > 0) {
+        target = computedTarget;
+        if (inn4) {
+          requiredRuns = Math.max(0, target - inn4.runs);
+          ballsRemaining = Math.max(
+            0,
+            match.oversLimit * 6 - inn4.legalBalls
+          );
+          if (inn4.runs >= target) {
+            const wicketsLeft = 10 - inn4.wickets;
+            resultText = `${inn4.battingTeam} won by ${wicketsLeft} wicket${wicketsLeft === 1 ? "" : "s"}`;
+          } else if (inn4.completed) {
+            if (inn4.runs === target - 1) {
+              resultText = "Match tied!";
+            } else {
+              const margin = target - 1 - inn4.runs;
+              resultText = `${inn3.battingTeam} won by ${margin} run${margin === 1 ? "" : "s"}`;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -249,7 +312,7 @@ export function computeScorecard(
     currentInnings,
     currentOver: Math.min(currentOver, match.oversLimit),
     activeOverStarted,
-    target: inn1?.completed ? target : null,
+    target,
     requiredRuns,
     ballsRemaining,
     requiredRunRate,

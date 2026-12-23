@@ -26,9 +26,14 @@ interface CachedSnapshot {
   cachedAt: string;
 }
 
-export function useMatchLive(matchId: string) {
-  const [match, setMatch] = useState<MatchInfo | null>(null);
-  const [scorecard, setScorecard] = useState<MatchScorecard | null>(null);
+export function useMatchLive(
+  matchId: string,
+  initialMatch: MatchInfo | null = null
+) {
+  const [match, setMatch] = useState<MatchInfo | null>(initialMatch);
+  const [scorecard, setScorecard] = useState<MatchScorecard | null>(
+    initialMatch?.scorecard ?? null
+  );
   const [balls, setBalls] = useState<BallEvent[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
