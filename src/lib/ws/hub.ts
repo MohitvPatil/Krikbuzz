@@ -169,8 +169,10 @@ export class WsHub {
         return;
       }
 
-      // Replay missed balls strictly in seq order while live events buffer in pendingQueue
-      const missedBalls = await repo.getBallsSince(matchId, since);
+      // Replay missed balls for the active cycle strictly in seq order while live events buffer
+      const missedBalls = (await repo.getBallsSince(matchId, since)).filter(
+        (b) => b.cycleId === match.currentCycle
+      );
       for (const ball of missedBalls) {
         if (ws.readyState !== 1) return;
         if (ball.seq > session.lastSentSeq) {

@@ -8,11 +8,13 @@ import { ensurePostBallHooksRegistered } from "@/lib/simulator/register-hooks";
 const simulateSchema = z
   .object({
     runsBat: z.number().int().min(0).max(6).optional(),
+    runs: z.number().int().min(0).max(6).optional(),
     extrasType: z
       .enum(["none", "wide", "noball", "bye", "legbye"])
       .optional(),
     extrasRuns: z.number().int().min(0).max(7).optional(),
     isWicket: z.boolean().optional(),
+    wicket: z.boolean().optional(),
     wicketType: z.string().max(40).optional(),
     count: z.number().int().min(1).max(30).optional(),
   })
@@ -50,10 +52,10 @@ export async function POST(
 
     for (let i = 0; i < count; i++) {
       const result = await deliverBall(id, {
-        runsBat: data.runsBat,
+        runsBat: data.runsBat ?? data.runs,
         extrasType: data.extrasType,
         extrasRuns: data.extrasRuns,
-        isWicket: data.isWicket,
+        isWicket: data.isWicket ?? data.wicket,
         wicketType: data.wicketType,
       });
       delivered.push(result.ball);

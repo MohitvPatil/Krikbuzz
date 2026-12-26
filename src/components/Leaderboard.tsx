@@ -24,13 +24,15 @@ export function Leaderboard({ entries, currentUserId }: LeaderboardProps) {
           No scored predictions yet.
         </p>
       ) : (
-        <table className="w-full text-left text-xs tabular-nums">
+        <table className="w-full table-fixed text-left text-xs tabular-nums">
           <thead>
             <tr className="border-b border-gray-200 text-gray-500">
-              <th className="py-2 pl-4 pr-2 font-semibold">#</th>
+              <th className="w-10 py-2 pl-4 pr-2 font-semibold">#</th>
               <th className="py-2 px-2 font-semibold">Fan</th>
-              <th className="py-2 px-2 text-right font-semibold">Exact</th>
-              <th className="py-2 pl-2 pr-4 text-right font-semibold">Pts</th>
+              <th className="w-14 py-2 px-2 text-right font-semibold">Exact</th>
+              <th className="w-14 py-2 pl-2 pr-4 text-right font-semibold">
+                Pts
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -44,7 +46,7 @@ export function Leaderboard({ entries, currentUserId }: LeaderboardProps) {
                   <td className="py-2 pl-4 pr-2 font-bold text-gray-700">
                     {entry.rank}
                   </td>
-                  <td className="py-2 px-2 text-gray-900">
+                  <td className="truncate py-2 px-2 text-gray-900">
                     {entry.name} {isMe ? "(You)" : ""}
                   </td>
                   <td className="py-2 px-2 text-right text-gray-600">

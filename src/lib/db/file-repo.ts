@@ -55,34 +55,57 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
     const raw = fs.readFileSync(filePath, "utf8");
     if (!raw.trim()) return fallback;
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[Krikbuzz DB] Failed to parse ${path.basename(filePath)}, resetting fallback:`,
+      (err as Error).message
+    );
     return fallback;
   }
 }
 
 function writeJsonAtomicSync(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
-  fs.renameSync(tmpPath, filePath);
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
-function enqueuePersist(dataDir: string, filename: string, snapshot: unknown): Promise<void> {
-  const queues = getWriteQueues();
-  const fullPath = path.join(dataDir, filename);
-  const prev = queues.get(fullPath) ?? Promise.resolve();
+const globalForPendingWrites = globalThis as unknown as {
+  __krikbuzzLatestSnapshots?: Map<string, unknown>;
+};
 
+function getLatestSnapshots(): Map<string, unknown> {
+  if (!globalForPendingWrites.__krikbuzzLatestSnapshots) {
+    globalForPendingWrites.__krikbuzzLatestSnapshots = new Map();
+  }
+  return globalForPendingWrites.__krikbuzzLatestSnapshots;
+}
+
+function enqueuePersist(
+  dataDir: string,
+  filename: string,
+  snapshot: unknown
+): Promise<void> {
+  const queues = getWriteQueues();
+  const latestMap = getLatestSnapshots();
+  const fullPath = path.join(dataDir, filename);
+
+  // Store latest snapshot so bursts of writes in the same tick coalesce cleanly
+  latestMap.set(fullPath, snapshot);
+
+  const prev = queues.get(fullPath) ?? Promise.resolve();
   const next = prev
     .catch(() => {})
     .then(async () => {
+      const latest = latestMap.get(fullPath);
+      if (latest === undefined) return;
+      // Consume latest snapshot; newer callers before write completes will enqueue another pass
+      latestMap.delete(fullPath);
       await fs.promises.mkdir(dataDir, { recursive: true });
-      const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
-      await fs.promises.writeFile(
-        tmpPath,
-        JSON.stringify(snapshot, null, 2),
-        "utf8"
-      );
-      await fs.promises.rename(tmpPath, fullPath);
+      const json =
+        filename === "balls.json"
+          ? JSON.stringify(latest)
+          : JSON.stringify(latest, null, 2);
+      await fs.promises.writeFile(fullPath, json, "utf8");
     });
 
   queues.set(fullPath, next);
@@ -138,14 +161,8 @@ export class FileRepository implements MatchRepository {
       path.join(dir, "chat.json"),
       []
     );
-    state.inningsSummaries = readJsonFile<InningsSummary[]>(
-      path.join(dir, "innings_summaries.json"),
-      []
-    );
-    state.pushSubscriptions = readJsonFile(
-      path.join(dir, "push_subscriptions.json"),
-      []
-    );
+    state.inningsSummaries = [];
+    state.pushSubscriptions = [];
 
     let matchesChanged = false;
 
@@ -195,6 +212,69 @@ export class FileRepository implements MatchRepository {
       }
     }
 
+    // Prune stale cycles & ensure every match's active cycle stays consistent with balls.json
+    const activeCycleByMatch = new Map(
+      state.matches.map((m) => [m.id, m.currentCycle])
+    );
+    const seenKeys = new Set<string>();
+    const activeCycleBallsByMatch = new Map<string, BallEvent[]>();
+    for (const ball of state.balls) {
+      const currentCycle = activeCycleByMatch.get(ball.matchId);
+      if (currentCycle === undefined || ball.cycleId !== currentCycle) continue;
+      const dedupeKey = `${ball.matchId}:${ball.cycleId}:${ball.seq}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      let list = activeCycleBallsByMatch.get(ball.matchId);
+      if (!list) {
+        list = [];
+        activeCycleBallsByMatch.set(ball.matchId, list);
+      }
+      list.push(ball);
+    }
+
+    const cleanedBalls: BallEvent[] = [];
+    for (const m of state.matches) {
+      const list = (activeCycleBallsByMatch.get(m.id) || []).sort(
+        (a, b) => a.seq - b.seq
+      );
+      if (list.length === 0) {
+        if (m.lastSeq > 0) {
+          m.currentCycle = 1;
+          m.lastSeq = 0;
+          matchesChanged = true;
+        }
+        continue;
+      }
+
+      // If old corrupt runs with the same cycleId were concatenated, keep from the last inning-1 start
+      let cutIdx = 0;
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1];
+        const curr = list[i];
+        if (
+          curr.innings < prev.innings ||
+          (curr.innings === prev.innings && curr.over < prev.over)
+        ) {
+          cutIdx = i;
+        }
+      }
+      const contiguous = list.slice(cutIdx);
+      cleanedBalls.push(...contiguous);
+
+      const maxSeq = contiguous[contiguous.length - 1].seq;
+      if (maxSeq > m.lastSeq) {
+        m.lastSeq = maxSeq;
+        matchesChanged = true;
+      }
+    }
+
+    const ballsChanged = cleanedBalls.length !== state.balls.length;
+    state.balls = cleanedBalls;
+
+    if (ballsChanged) {
+      writeJsonAtomicSync(path.join(dir, "balls.json"), state.balls);
+    }
+
     if (matchesChanged) {
       writeJsonAtomicSync(path.join(dir, "matches.json"), state.matches);
     }
@@ -218,13 +298,11 @@ export class FileRepository implements MatchRepository {
       writeJsonAtomicSync(path.join(dir, "users.json"), state.users);
     }
 
-    // Ensure all collection files exist in /data immediately
+    // Ensure only core persistent collection files exist in /data
     for (const [filename, data] of [
       ["balls.json", state.balls],
       ["predictions.json", state.predictions],
       ["chat.json", state.chatMessages],
-      ["innings_summaries.json", state.inningsSummaries],
-      ["push_subscriptions.json", state.pushSubscriptions],
     ] as const) {
       const p = path.join(dir, filename);
       if (!fs.existsSync(p)) {
@@ -305,11 +383,20 @@ export class FileRepository implements MatchRepository {
     }
     match.currentCycle += 1;
     match.status = "live";
-    await enqueuePersist(
-      state.dataDir,
-      "matches.json",
-      state.matches.map((m) => ({ ...m }))
+
+    // Prune older cycles so balls.json stays fast and compact
+    state.balls = state.balls.filter(
+      (b) => b.matchId !== matchId || b.cycleId >= match.currentCycle
     );
+
+    await Promise.all([
+      enqueuePersist(
+        state.dataDir,
+        "matches.json",
+        state.matches.map((m) => ({ ...m }))
+      ),
+      enqueuePersist(state.dataDir, "balls.json", [...state.balls]),
+    ]);
     return { ...match };
   }
 
@@ -570,9 +657,6 @@ export class FileRepository implements MatchRepository {
     } else {
       state.inningsSummaries.push({ ...summary });
     }
-    await enqueuePersist(state.dataDir, "innings_summaries.json", [
-      ...state.inningsSummaries,
-    ]);
   }
 
   async getInningsSummaries(
@@ -612,9 +696,6 @@ export class FileRepository implements MatchRepository {
     } else {
       state.pushSubscriptions.push(entry);
     }
-    await enqueuePersist(state.dataDir, "push_subscriptions.json", [
-      ...state.pushSubscriptions,
-    ]);
   }
 
   async deletePushSubscription(endpoint: string): Promise<void> {
@@ -623,9 +704,6 @@ export class FileRepository implements MatchRepository {
     state.pushSubscriptions = state.pushSubscriptions.filter(
       (s) => s.endpoint !== endpoint
     );
-    await enqueuePersist(state.dataDir, "push_subscriptions.json", [
-      ...state.pushSubscriptions,
-    ]);
   }
 
   async listPushSubscriptions(): Promise<PushSubscriptionRecord[]> {

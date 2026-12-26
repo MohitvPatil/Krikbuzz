@@ -8,6 +8,7 @@ import type {
   PredictionBucket,
   PredictionRecord,
 } from "@/lib/cricket/types";
+import { safeJson } from "@/lib/safe-json";
 
 interface PredictionsPanelProps {
   match: MatchInfo;
@@ -44,8 +45,8 @@ export function PredictionsPanel({
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.ok) {
-        const data = await res.json();
-        setPredictions(data.predictions ?? []);
+        const data = await safeJson<{ predictions?: PredictionRecord[] }>(res);
+        if (data) setPredictions(data.predictions ?? []);
       }
     } catch {
       // ignore offline
@@ -104,9 +105,9 @@ export function PredictionsPanel({
           }),
         }
       );
-      const data = await res.json();
+      const data = await safeJson<{ error?: string }>(res);
       if (!res.ok) {
-        setError(data.error || "Could not submit prediction");
+        setError(data?.error || "Could not submit prediction");
         return;
       }
       setSuccess(

@@ -64,7 +64,8 @@ async function main() {
   process.on("SIGTERM", shutdown);
 
   server.listen(port, hostname, () => {
-    console.log(`> Krikbuzz Live ready on http://${hostname}:${port}`);
+    const displayHost = hostname === "0.0.0.0" ? "localhost" : hostname;
+    console.log(`> Krikbuzz Live ready on http://${displayHost}:${port}`);
   });
 }
 

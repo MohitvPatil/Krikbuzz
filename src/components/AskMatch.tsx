@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send } from "lucide-react";
+import { safeJson } from "@/lib/safe-json";
 
 interface AskMatchProps {
   matchId: string;
@@ -59,9 +60,9 @@ export function AskMatch({ matchId }: AskMatchProps) {
           body: JSON.stringify({ question: trimmed }),
         }
       );
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Could not answer question");
+      const data = await safeJson<{ answer?: string; error?: string }>(res);
+      if (!res.ok || !data?.answer) {
+        setError(data?.error || "Could not answer question");
         return;
       }
       setAnswer(data.answer);

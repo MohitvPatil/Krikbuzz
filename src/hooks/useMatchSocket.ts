@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { computeScorecard } from "@/lib/cricket/engine";
 import type {
   BallEvent,
   ChatMessage,
@@ -9,6 +10,7 @@ import type {
   MatchInfo,
   MatchScorecard,
 } from "@/lib/cricket/types";
+import { safeJson } from "@/lib/safe-json";
 
 export type ConnectionState =
   | "loading"
@@ -28,13 +30,14 @@ interface CachedSnapshot {
 
 export function useMatchLive(
   matchId: string,
-  initialMatch: MatchInfo | null = null
+  initialMatch: MatchInfo | null = null,
+  initialBalls: BallEvent[] = []
 ) {
   const [match, setMatch] = useState<MatchInfo | null>(initialMatch);
   const [scorecard, setScorecard] = useState<MatchScorecard | null>(
     initialMatch?.scorecard ?? null
   );
-  const [balls, setBalls] = useState<BallEvent[]>([]);
+  const [balls, setBalls] = useState<BallEvent[]>(initialBalls);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [summaries, setSummaries] = useState<InningsSummary[]>([]);
@@ -43,7 +46,9 @@ export function useMatchLive(
   const [isOfflineCache, setIsOfflineCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lastSeqRef = useRef<number>(0);
+  const lastSeqRef = useRef<number>(
+    initialBalls.length > 0 ? initialBalls[initialBalls.length - 1].seq : 0
+  );
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
@@ -86,7 +91,15 @@ export function useMatchLive(
         throw new Error(`Match lookup failed (${matchRes.status})`);
       }
 
-      const matchData = await matchRes.json();
+      const matchData = await safeJson<{
+        match: MatchInfo;
+        balls?: BallEvent[];
+        summaries?: InningsSummary[];
+        chat?: ChatMessage[];
+      }>(matchRes);
+      if (!matchData?.match) {
+        throw new Error("Invalid match payload");
+      }
       const loadedMatch: MatchInfo = matchData.match;
       const loadedScorecard: MatchScorecard | null =
         matchData.match?.scorecard ?? null;
@@ -109,8 +122,12 @@ export function useMatchLive(
       setError(null);
 
       if (lbRes.ok) {
-        const lbData = await lbRes.json();
-        setLeaderboard(lbData.leaderboard ?? []);
+        const lbData = await safeJson<{ leaderboard?: LeaderboardEntry[] }>(
+          lbRes
+        );
+        if (lbData) {
+          setLeaderboard(lbData.leaderboard ?? []);
+        }
       }
 
       persistSnapshot(loadedMatch, loadedScorecard, loadedBalls, loadedSummaries);
@@ -278,6 +295,22 @@ export function useMatchLive(
     };
   }, [connectSocket, loadInitialState]);
 
+  // Keep scorecard derived from active cycle balls (e.g., after WS reconnect replay)
+  useEffect(() => {
+    if (!match || balls.length === 0) return;
+    setScorecard((prev) => {
+      const computed = computeScorecard(match, balls);
+      if (
+        prev &&
+        prev.cycleId === computed.cycleId &&
+        prev.lastBallSeq === computed.lastBallSeq
+      ) {
+        return prev;
+      }
+      return computed;
+    });
+  }, [balls, match]);
+
   // Keep offline snapshot fresh whenever scorecard updates
   useEffect(() => {
     persistSnapshot(match, scorecard, balls, summaries);
@@ -289,8 +322,8 @@ export function useMatchLive(
         `/api/matches/${encodeURIComponent(matchId)}/leaderboard`
       );
       if (res.ok) {
-        const data = await res.json();
-        setLeaderboard(data.leaderboard ?? []);
+        const data = await safeJson<{ leaderboard?: LeaderboardEntry[] }>(res);
+        if (data) setLeaderboard(data.leaderboard ?? []);
       }
     } catch {
       // ignore offline

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import type { AuthUser, ChatMessage } from "@/lib/cricket/types";
+import { safeJson } from "@/lib/safe-json";
 
 interface ChatPanelProps {
   matchId: string;
@@ -22,6 +23,16 @@ export function ChatPanel({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -46,9 +57,9 @@ export function ChatPanel({
           body: JSON.stringify({ text: trimmed }),
         }
       );
-      const data = await res.json();
+      const data = await safeJson<{ error?: string }>(res);
       if (!res.ok) {
-        setError(data.error || "Message rejected");
+        setError(data?.error || "Message rejected");
         return;
       }
       setText("");
@@ -72,6 +83,7 @@ export function ChatPanel({
       </div>
 
       <div
+        ref={listRef}
         className="flex-1 divide-y divide-gray-100 overflow-y-auto px-4"
         aria-live="polite"
       >

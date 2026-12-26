@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Bell, BellOff, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { useMatchLive } from "@/hooks/useMatchSocket";
-import type { AuthUser, MatchFormat, MatchInfo } from "@/lib/cricket/types";
+import type { AuthUser, BallEvent, MatchFormat, MatchInfo } from "@/lib/cricket/types";
+import { safeJson } from "@/lib/safe-json";
 import { AskMatch } from "./AskMatch";
 import { AuthModal } from "./AuthModal";
 import { BallFeed } from "./BallFeed";
@@ -47,10 +48,12 @@ export function MatchCentre({
   matchId = "demo",
   initialMatch = null,
   initialMatches = [],
+  initialBalls = [],
 }: {
   matchId?: string;
   initialMatch?: MatchInfo | null;
   initialMatches?: MatchInfo[];
+  initialBalls?: BallEvent[];
 }) {
   const router = useRouter();
   const {
@@ -65,7 +68,7 @@ export function MatchCentre({
     error,
     refreshLeaderboard,
     retry,
-  } = useMatchLive(matchId, initialMatch);
+  } = useMatchLive(matchId, initialMatch, initialBalls);
 
   const [section, setSection] = useState<MatchSection>("summary");
   const [authOpen, setAuthOpen] = useState(false);
@@ -78,7 +81,7 @@ export function MatchCentre({
 
   useEffect(() => {
     fetch("/api/matches")
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? safeJson<{ matches?: MatchInfo[] }>(r) : null))
       .then((data) => {
         if (data?.matches) setAllMatches(data.matches);
       })
@@ -102,6 +105,17 @@ export function MatchCentre({
         .then(async (reg) => {
           const existing = await reg.pushManager.getSubscription();
           if (existing) setPushEnabled(true);
+          // Warm offline cache for current page & scorecard API
+          if ("caches" in window) {
+            const cache = await caches.open("krikbuzz-live-v2");
+            await cache
+              .addAll([
+                window.location.pathname,
+                `/api/matches/${encodeURIComponent(matchId)}`,
+                `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+              ])
+              .catch(() => {});
+          }
         })
         .catch(() => {});
     }
@@ -168,10 +182,14 @@ export function MatchCentre({
       }
 
       const keyRes = await fetch("/api/push/subscribe");
-      const { publicKey } = await keyRes.json();
+      const keyData = await safeJson<{ publicKey?: string }>(keyRes);
+      if (!keyData?.publicKey) {
+        setPushStatusMsg("Could not configure push notifications.");
+        return;
+      }
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource,
+        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey) as unknown as BufferSource,
       });
 
       const subJson = sub.toJSON();
@@ -217,7 +235,7 @@ export function MatchCentre({
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="rounded bg-[#00634c] px-2 py-0.5 text-[11px] font-semibold">
+            <span className="w-20 shrink-0 rounded bg-[#00634c] py-0.5 text-center text-[11px] font-semibold">
               {connectionState === "live" && "Live"}
               {connectionState === "reconnecting" && "Updating..."}
               {connectionState === "offline" && "Offline"}

@@ -11,7 +11,7 @@ async function acquireDistributedTickLock(intervalMs: number): Promise<boolean> 
   const redis = getMatchPubSub().getRedisClient();
   if (!redis) return true;
   const instanceId = process.env.INSTANCE_ID || String(process.pid);
-  const lockTtl = Math.max(1000, intervalMs - 500);
+  const lockTtl = Math.max(1000, intervalMs - 300);
   try {
     const ok = await redis.set(
       "krikbuzz:demo:tick-lock",
@@ -29,13 +29,13 @@ async function acquireDistributedTickLock(intervalMs: number): Promise<boolean> 
 export function startDemoSimulator(): void {
   if (globalForSim.__krikbuzzDemoTimer) return;
   if (process.env.ENABLE_DEMO_SIMULATOR === "false") {
-    console.log("[Demo Simulator] Disabled via ENABLE_DEMO_SIMULATOR=false");
+    console.log("[Live Match Feed] Auto-feed disabled via ENABLE_DEMO_SIMULATOR=false");
     return;
   }
 
-  const intervalMs = Math.max(
-    1000,
-    Number(process.env.DEMO_BALL_INTERVAL_MS || 25000)
+  const intervalMs = Math.min(
+    2800,
+    Math.max(1000, Number(process.env.DEMO_BALL_INTERVAL_MS || 2500))
   );
 
   const tick = async () => {
@@ -45,14 +45,11 @@ export function startDemoSimulator(): void {
       const hasLock = await acquireDistributedTickLock(intervalMs);
       if (hasLock) {
         const matches = await getRepository().listMatches();
-        for (const m of matches) {
-          if (m.status === "live") {
-            await deliverBall(m.id);
-          }
-        }
+        const liveMatches = matches.filter((m) => m.status === "live");
+        await Promise.all(liveMatches.map((m) => deliverBall(m.id)));
       }
     } catch (err) {
-      console.error("[Demo Simulator] Tick error:", err);
+      console.error("[Live Match Feed] Tick error:", err);
     } finally {
       globalForSim.__krikbuzzDemoRunning = false;
     }
@@ -68,7 +65,7 @@ export function startDemoSimulator(): void {
   globalForSim.__krikbuzzDemoTimer.unref();
 
   console.log(
-    `[Demo Simulator] Started for live matches every ${intervalMs}ms`
+    `[Live Match Feed] Started (all live T20, ODI, and Test matches every ${intervalMs}ms)`
   );
 }
 
