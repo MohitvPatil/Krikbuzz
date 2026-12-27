@@ -22,12 +22,15 @@ export const SCHEMA_STATEMENTS: string[] = [
     current_cycle NUMBER(10) DEFAULT 1 NOT NULL,
     last_seq NUMBER(12) DEFAULT 0 NOT NULL,
     venue VARCHAR2(200),
+    scheduled_at VARCHAR2(40),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL
   )`,
 
   `ALTER TABLE matches ADD (format VARCHAR2(10) DEFAULT 'T20' NOT NULL)`,
 
   `ALTER TABLE matches ADD (innings_limit NUMBER(2) DEFAULT 2 NOT NULL)`,
+
+  `ALTER TABLE matches ADD (scheduled_at VARCHAR2(40))`,
 
   `CREATE TABLE balls (
     id VARCHAR2(36) PRIMARY KEY,

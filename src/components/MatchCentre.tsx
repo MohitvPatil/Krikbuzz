@@ -5,7 +5,15 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Bell, BellOff, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { useMatchLive } from "@/hooks/useMatchSocket";
-import type { AuthUser, BallEvent, MatchFormat, MatchInfo } from "@/lib/cricket/types";
+import type {
+  AuthUser,
+  BallEvent,
+  ChatMessage,
+  InningsSummary,
+  LeaderboardEntry,
+  MatchFormat,
+  MatchInfo,
+} from "@/lib/cricket/types";
 import { safeJson } from "@/lib/safe-json";
 import { AskMatch } from "./AskMatch";
 import { AuthModal } from "./AuthModal";
@@ -16,6 +24,7 @@ import { PredictionsPanel } from "./PredictionsPanel";
 import {
   FullScorecard,
   InningsSummaryCard,
+  MatchSnapshotCard,
   Scoreboard,
 } from "./Scoreboard";
 
@@ -49,13 +58,50 @@ export function MatchCentre({
   initialMatch = null,
   initialMatches = [],
   initialBalls = [],
+  initialSummaries = [],
+  initialChat = [],
+  initialLeaderboard = [],
 }: {
   matchId?: string;
   initialMatch?: MatchInfo | null;
   initialMatches?: MatchInfo[];
   initialBalls?: BallEvent[];
+  initialSummaries?: InningsSummary[];
+  initialChat?: ChatMessage[];
+  initialLeaderboard?: LeaderboardEntry[];
 }) {
   const router = useRouter();
+  const showBrowserNotification = async (
+    title: string,
+    body: string,
+    tag: string,
+    url: string
+  ) => {
+    if (
+      typeof window === "undefined" ||
+      !("Notification" in window) ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification(title, {
+          body,
+          icon: "/icon.svg",
+          badge: "/icon.svg",
+          tag,
+          data: { url },
+        });
+        return;
+      }
+      new Notification(title, { body, icon: "/icon.svg", tag });
+    } catch {
+      // ignore browser notification display errors
+    }
+  };
+
   const {
     match,
     scorecard,
@@ -68,7 +114,24 @@ export function MatchCentre({
     error,
     refreshLeaderboard,
     retry,
-  } = useMatchLive(matchId, initialMatch, initialBalls);
+  } = useMatchLive(matchId, initialMatch, initialBalls, {
+    summaries: initialSummaries,
+    chat: initialChat,
+    leaderboard: initialLeaderboard,
+    onLiveWicket: (ball, liveScorecard) => {
+      const enabled =
+        localStorage.getItem("krikbuzz:wicket-alerts") === "1" || pushEnabled;
+      if (!enabled) return;
+      const inn = liveScorecard?.innings.find((i) => i.innings === ball.innings);
+      const scoreStr = inn ? `${inn.runs}/${inn.wickets} (${inn.overs} ov)` : "";
+      void showBrowserNotification(
+        `WICKET! ${ball.battingTeam} ${scoreStr}`.trim(),
+        `${ball.dismissedPlayer || ball.batsman} ${ball.wicketType || "out"} b ${ball.bowler}`,
+        `wicket-${matchId}-${ball.seq}`,
+        matchId === "demo" ? "/" : `/matches/${matchId}`
+      );
+    },
+  });
 
   const [section, setSection] = useState<MatchSection>("summary");
   const [authOpen, setAuthOpen] = useState(false);
@@ -99,27 +162,69 @@ export function MatchCentre({
       }
     }
 
+    const savedAlerts =
+      localStorage.getItem("krikbuzz:wicket-alerts") === "1" &&
+      "Notification" in window &&
+      Notification.permission === "granted";
+    if (savedAlerts) setPushEnabled(true);
+
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js")
         .then(async (reg) => {
-          const existing = await reg.pushManager.getSubscription();
-          if (existing) setPushEnabled(true);
-          // Warm offline cache for current page & scorecard API
+          const existing = await reg.pushManager
+            ?.getSubscription()
+            .catch(() => null);
+          if (existing) {
+            setPushEnabled(true);
+            localStorage.setItem("krikbuzz:wicket-alerts", "1");
+          }
+          // Warm offline cache for current page, CSS/JS static bundles, and scorecard API
           if ("caches" in window) {
-            const cache = await caches.open("krikbuzz-live-v2");
-            await cache
-              .addAll([
-                window.location.pathname,
-                `/api/matches/${encodeURIComponent(matchId)}`,
-                `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
-              ])
-              .catch(() => {});
+            const cache = await caches.open("krikbuzz-live-v3");
+            const assetUrls = new Set<string>([
+              "/",
+              window.location.pathname,
+              "/manifest.json",
+              "/icon.svg",
+              "/api/matches",
+              `/api/matches/${encodeURIComponent(matchId)}`,
+              `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+            ]);
+            document
+              .querySelectorAll<HTMLLinkElement>(
+                'link[rel="stylesheet"], link[rel="icon"]'
+              )
+              .forEach((el) => {
+                try {
+                  const u = new URL(el.href, window.location.origin);
+                  if (u.origin === window.location.origin) {
+                    assetUrls.add(u.pathname + u.search);
+                  }
+                } catch {
+                  // ignore
+                }
+              });
+            document
+              .querySelectorAll<HTMLScriptElement>("script[src]")
+              .forEach((el) => {
+                try {
+                  const u = new URL(el.src, window.location.origin);
+                  if (u.origin === window.location.origin) {
+                    assetUrls.add(u.pathname + u.search);
+                  }
+                } catch {
+                  // ignore
+                }
+              });
+            await Promise.allSettled(
+              Array.from(assetUrls).map((u) => cache.add(u))
+            );
           }
         })
         .catch(() => {});
     }
-  }, []);
+  }, [matchId]);
 
   function handleAuthenticated(nextToken: string, nextUser: AuthUser) {
     setToken(nextToken);
@@ -154,22 +259,30 @@ export function MatchCentre({
 
   async function toggleWicketPush() {
     setPushStatusMsg(null);
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-      setPushStatusMsg("Push notifications are not supported in this browser.");
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setPushStatusMsg("Notifications are not supported in this browser.");
       return;
     }
 
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const existing = await reg.pushManager.getSubscription();
+      const reg =
+        "serviceWorker" in navigator
+          ? await navigator.serviceWorker.ready.catch(() => null)
+          : null;
+      const existing = reg
+        ? await reg.pushManager?.getSubscription().catch(() => null)
+        : null;
 
-      if (existing) {
-        await fetch("/api/push/subscribe", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ endpoint: existing.endpoint }),
-        });
-        await existing.unsubscribe();
+      if (pushEnabled || existing) {
+        if (existing) {
+          await fetch("/api/push/subscribe", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: existing.endpoint }),
+          }).catch(() => {});
+          await existing.unsubscribe().catch(() => {});
+        }
+        localStorage.removeItem("krikbuzz:wicket-alerts");
         setPushEnabled(false);
         setPushStatusMsg("Wicket alerts turned off.");
         return;
@@ -177,32 +290,53 @@ export function MatchCentre({
 
       const perm = await Notification.requestPermission();
       if (perm !== "granted") {
-        setPushStatusMsg("Notification permission denied.");
+        setPushStatusMsg(
+          "Notification permission blocked. Allow notifications in your browser site settings."
+        );
         return;
       }
 
-      const keyRes = await fetch("/api/push/subscribe");
-      const keyData = await safeJson<{ publicKey?: string }>(keyRes);
-      if (!keyData?.publicKey) {
-        setPushStatusMsg("Could not configure push notifications.");
-        return;
+      let webPushRegistered = false;
+      if (reg && "PushManager" in window) {
+        try {
+          const keyRes = await fetch("/api/push/subscribe");
+          const keyData = await safeJson<{ publicKey?: string }>(keyRes);
+          if (keyData?.publicKey) {
+            const sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(
+                keyData.publicKey
+              ) as unknown as BufferSource,
+            });
+            const subJson = sub.toJSON();
+            const saveRes = await fetch("/api/push/subscribe", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: JSON.stringify(subJson),
+            });
+            webPushRegistered = saveRes.ok;
+          }
+        } catch {
+          // Local browser profiles without external push transport still use live SW alerts
+        }
       }
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey) as unknown as BufferSource,
-      });
 
-      const subJson = sub.toJSON();
-      await fetch("/api/push/subscribe", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(subJson),
-      });
+      localStorage.setItem("krikbuzz:wicket-alerts", "1");
       setPushEnabled(true);
-      setPushStatusMsg("Wicket push alerts enabled.");
+      setPushStatusMsg(
+        webPushRegistered
+          ? "Wicket push alerts enabled."
+          : "Wicket alerts enabled (live browser notifications)."
+      );
+      await showBrowserNotification(
+        "Krikbuzz Live",
+        "Wicket alerts are active for this match.",
+        "krikbuzz-alerts-enabled",
+        window.location.pathname
+      );
     } catch {
       setPushStatusMsg("Could not configure push notifications.");
     }
@@ -467,7 +601,8 @@ export function MatchCentre({
             <Scoreboard match={match} scorecard={scorecard} balls={balls} />
 
             {/* Match Sections: Summary | Scorecard | Commentary */}
-            <nav
+            <div
+              role="tablist"
               aria-label="Match view sections"
               className="grid grid-cols-3 divide-x divide-gray-200 overflow-hidden rounded-md border border-gray-300 bg-white"
             >
@@ -477,9 +612,10 @@ export function MatchCentre({
                   <button
                     key={item.key}
                     type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     onClick={() => setSection(item.key)}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`py-2.5 text-xs font-bold tracking-wide transition ${
+                    className={`py-2.5 text-xs font-bold tracking-wide transition focus:outline-2 focus:outline-offset-[-2px] focus:outline-[#007a5e] ${
                       isActive
                         ? "bg-[#007a5e] text-white"
                         : "text-gray-700 hover:bg-gray-50"
@@ -489,11 +625,16 @@ export function MatchCentre({
                   </button>
                 );
               })}
-            </nav>
+            </div>
 
             {section === "summary" && (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div
+                role="tabpanel"
+                aria-label="Summary"
+                className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+              >
                 <div className="space-y-4 lg:col-span-7">
+                  <MatchSnapshotCard scorecard={scorecard} balls={balls} />
                   <InningsSummaryCard summaries={summaries} />
                   <ChatPanel
                     matchId={match.id}
@@ -523,43 +664,18 @@ export function MatchCentre({
             )}
 
             {section === "scorecard" && (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="lg:col-span-8">
-                  <FullScorecard scorecard={scorecard} />
-                </div>
-                <div className="space-y-4 lg:col-span-4">
-                  <AskMatch matchId={match.id} />
-                  <Leaderboard
-                    entries={leaderboard}
-                    currentUserId={user?.id}
-                  />
-                </div>
+              <div role="tabpanel" aria-label="Scorecard">
+                <FullScorecard
+                  match={match}
+                  scorecard={scorecard}
+                  balls={balls}
+                />
               </div>
             )}
 
             {section === "commentary" && (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="lg:col-span-7">
-                  <BallFeed balls={balls} />
-                </div>
-                <div className="space-y-4 lg:col-span-5">
-                  <PredictionsPanel
-                    match={match}
-                    scorecard={scorecard}
-                    token={token}
-                    user={user}
-                    onRequireAuth={() => setAuthOpen(true)}
-                    onPredictionSubmitted={() => void refreshLeaderboard()}
-                  />
-                  <AskMatch matchId={match.id} />
-                  <ChatPanel
-                    matchId={match.id}
-                    messages={chat}
-                    token={token}
-                    user={user}
-                    onRequireAuth={() => setAuthOpen(true)}
-                  />
-                </div>
+              <div role="tabpanel" aria-label="Commentary">
+                <BallFeed balls={balls} />
               </div>
             )}
           </div>

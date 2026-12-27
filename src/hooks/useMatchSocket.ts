@@ -31,16 +31,26 @@ interface CachedSnapshot {
 export function useMatchLive(
   matchId: string,
   initialMatch: MatchInfo | null = null,
-  initialBalls: BallEvent[] = []
+  initialBalls: BallEvent[] = [],
+  initialExtras?: {
+    summaries?: InningsSummary[];
+    chat?: ChatMessage[];
+    leaderboard?: LeaderboardEntry[];
+    onLiveWicket?: (ball: BallEvent, scorecard?: MatchScorecard) => void;
+  }
 ) {
   const [match, setMatch] = useState<MatchInfo | null>(initialMatch);
   const [scorecard, setScorecard] = useState<MatchScorecard | null>(
     initialMatch?.scorecard ?? null
   );
   const [balls, setBalls] = useState<BallEvent[]>(initialBalls);
-  const [chat, setChat] = useState<ChatMessage[]>([]);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [summaries, setSummaries] = useState<InningsSummary[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>(initialExtras?.chat ?? []);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(
+    initialExtras?.leaderboard ?? []
+  );
+  const [summaries, setSummaries] = useState<InningsSummary[]>(
+    initialExtras?.summaries ?? []
+  );
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("loading");
   const [isOfflineCache, setIsOfflineCache] = useState(false);
@@ -52,6 +62,9 @@ export function useMatchLive(
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unmountedRef = useRef(false);
+  const wsFailCountRef = useRef(0);
+  const onLiveWicketRef = useRef(initialExtras?.onLiveWicket);
+  onLiveWicketRef.current = initialExtras?.onLiveWicket;
 
   const cacheKey = `krikbuzz:snapshot:${matchId}`;
 
@@ -181,6 +194,7 @@ export function useMatchLive(
 
     ws.onopen = () => {
       if (unmountedRef.current) return;
+      wsFailCountRef.current = 0;
       setConnectionState("live");
       setIsOfflineCache(false);
     };
@@ -192,8 +206,13 @@ export function useMatchLive(
 
         if (msg.type === "ball" && msg.ball) {
           const incoming: BallEvent = msg.ball;
-          if (incoming.seq > lastSeqRef.current) {
+          const prevSeq = lastSeqRef.current;
+          if (incoming.seq > prevSeq) {
             lastSeqRef.current = incoming.seq;
+            const ageMs = Date.now() - new Date(incoming.createdAt).getTime();
+            if (incoming.isWicket && Number.isFinite(ageMs) && ageMs < 30_000) {
+              onLiveWicketRef.current?.(incoming, msg.scorecard);
+            }
           }
           setBalls((prev) => {
             if (prev.some((b) => b.seq === incoming.seq)) return prev;
@@ -249,15 +268,16 @@ export function useMatchLive(
 
     ws.onclose = () => {
       if (unmountedRef.current) return;
-      if (!navigator.onLine) {
+      wsFailCountRef.current += 1;
+      if (!navigator.onLine || wsFailCountRef.current >= 2) {
         setConnectionState("offline");
         setIsOfflineCache(true);
-        return;
+      } else {
+        setConnectionState("reconnecting");
       }
-      setConnectionState("reconnecting");
       reconnectTimerRef.current = setTimeout(() => {
         connectSocket();
-      }, 1500);
+      }, wsFailCountRef.current >= 2 ? 4000 : 1500);
     };
 
     ws.onerror = () => {

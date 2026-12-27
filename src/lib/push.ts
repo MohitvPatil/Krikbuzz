@@ -66,6 +66,11 @@ export async function sendWicketPushNotifications(
         const statusCode = (err as { statusCode?: number })?.statusCode;
         if (statusCode === 404 || statusCode === 410) {
           await repo.deletePushSubscription(sub.endpoint);
+        } else {
+          console.warn(
+            "[Push] Notification delivery failed:",
+            statusCode || (err as Error)?.message || err
+          );
         }
       }
     })

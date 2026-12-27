@@ -1,6 +1,12 @@
 import { computeScorecard } from "@/lib/cricket/engine";
 import type { BallEvent, MatchInfo, MatchScorecard } from "@/lib/cricket/types";
-import { getGeminiClient, getGeminiModel } from "./gemini";
+import {
+  getGeminiClient,
+  getGeminiModel,
+  handleGeminiError,
+  tryAcquireGeminiSlot,
+  withGeminiTimeout,
+} from "./gemini";
 
 export interface GroundedMatchFacts {
   match: {
@@ -9,9 +15,18 @@ export interface GroundedMatchFacts {
     venue: string | null;
     oversLimit: number;
     status: string;
+    currentInnings: number;
+    currentOver: number;
+    currentScore: string | null;
+    currentOvers: string | null;
+    currentRunRate: number | null;
+    currentStriker: string | null;
+    currentNonStriker: string | null;
+    currentBowler: string | null;
     target: number | null;
     requiredRuns: number | null;
     ballsRemaining: number | null;
+    requiredRunRate: number | null;
     resultText: string | null;
   };
   innings: Array<{
@@ -99,6 +114,10 @@ export function buildMatchFactContext(
   allBatters.sort((a, b) => b.runs - a.runs || a.balls - b.balls);
   allBowlers.sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded);
 
+  const activeInn =
+    sc.innings.find((i) => i.innings === sc.currentInnings) ||
+    sc.innings[sc.innings.length - 1];
+
   return {
     match: {
       id: match.id,
@@ -106,9 +125,20 @@ export function buildMatchFactContext(
       venue: match.venue,
       oversLimit: match.oversLimit,
       status: match.status,
+      currentInnings: sc.currentInnings,
+      currentOver: sc.currentOver,
+      currentScore: activeInn
+        ? `${activeInn.battingTeam} ${activeInn.runs}/${activeInn.wickets}`
+        : null,
+      currentOvers: activeInn ? activeInn.overs : null,
+      currentRunRate: activeInn ? activeInn.runRate : null,
+      currentStriker: sc.currentStriker,
+      currentNonStriker: sc.currentNonStriker,
+      currentBowler: sc.currentBowler,
       target: sc.target,
       requiredRuns: sc.requiredRuns,
       ballsRemaining: sc.ballsRemaining,
+      requiredRunRate: sc.requiredRunRate,
       resultText: sc.resultText,
     },
     innings: sc.innings.map((inn) => ({
@@ -155,6 +185,17 @@ export function buildMatchFactContext(
   };
 }
 
+const PREDICTIVE_OR_EXTERNAL_PATTERNS: RegExp[] = [
+  /\b(who\s+will\s+win|going\s+to\s+win|likely\s+to\s+win|chances?\s+of\s+winning|win\s+probability|odds)\b/i,
+  /\b(predict|prediction|project|projected|forecast|estimate|guess|bet|odds)\b/i,
+  /\b(final\s+score|end\s+up\s+scoring|will\s+\w+\s+score|how\s+many\s+runs\s+will|next\s+over)\b/i,
+  /\b(weather|rain|temperature|salary|net\s+worth|age|born|birth|wife|husband|career\s+runs|world\s+cup|ipl|ticket)\b/i,
+];
+
+function isPredictiveOrExternal(question: string): boolean {
+  return PREDICTIVE_OR_EXTERNAL_PATTERNS.some((re) => re.test(question));
+}
+
 function deterministicFallbackAnswer(
   question: string,
   facts: GroundedMatchFacts
@@ -165,19 +206,29 @@ function deterministicFallbackAnswer(
     return "Play has not started yet in this match, so statistics are not available yet.";
   }
 
+  if (isPredictiveOrExternal(q)) {
+    return "I cannot answer or predict that — I only report verified current stats from what has happened in this match so far.";
+  }
+
   if (
-    q.includes("salary") ||
-    q.includes("weather") ||
-    q.includes("rain") ||
-    q.includes("ticket") ||
-    q.includes("who will win") ||
-    q.includes("predict") ||
-    q.includes("net worth") ||
-    q.includes("age") ||
-    q.includes("birth") ||
-    q.includes("world cup")
+    q.includes("who is batting") ||
+    q.includes("at the crease") ||
+    q.includes("on strike") ||
+    q.includes("current batter") ||
+    q.includes("current batsman")
   ) {
-    return "I cannot answer that from the stored match data. I only have live ball-by-ball and scorecard statistics for this match.";
+    if (!facts.match.currentStriker) {
+      return "No batters are currently at the crease.";
+    }
+    return `Currently batting: ${facts.match.currentStriker} (on strike)${
+      facts.match.currentNonStriker ? ` and ${facts.match.currentNonStriker}` : ""
+    }.`;
+  }
+
+  if (q.includes("who is bowling") || q.includes("current bowler")) {
+    return facts.match.currentBowler
+      ? `Currently bowling: ${facts.match.currentBowler}.`
+      : "No active bowler is recorded yet.";
   }
 
   if (q.includes("top scorer") || q.includes("highest run") || q.includes("most runs")) {
@@ -196,7 +247,7 @@ function deterministicFallbackAnswer(
   ) {
     const top = facts.leaders.topWicketTakers[0];
     if (!top || top.wickets === 0) {
-      return "No wickets have fallen yet in the stored match data.";
+      return "No wickets have fallen yet in this match.";
     }
     return `The leading wicket-taker is ${top.name} (${top.team}) with ${top.wickets} wicket${top.wickets === 1 ? "" : "s"} for ${top.runsConceded} runs.`;
   }
@@ -224,7 +275,7 @@ function deterministicFallbackAnswer(
   if (q.includes("venue") || q.includes("where")) {
     return facts.match.venue
       ? `This match is being played at ${facts.match.venue}.`
-      : "The venue is not recorded in the stored match data.";
+      : "The venue is not listed for this match.";
   }
 
   // Check if question mentions a specific batter or bowler in stored stats
@@ -241,7 +292,18 @@ function deterministicFallbackAnswer(
     }
   }
 
-  return "I cannot answer that from the stored match data. Try asking about the current score, run rate, top scorer, top wicket-taker, target, or a specific player's stats.";
+  return "I cannot answer that from this match's live stats. Try asking about the current score, run rate, top scorer, top wicket-taker, target, or a specific player's stats.";
+}
+
+const globalForAskCache = globalThis as unknown as {
+  __krikbuzzAskCache?: Map<string, string>;
+};
+
+function getAskCache(): Map<string, string> {
+  if (!globalForAskCache.__krikbuzzAskCache) {
+    globalForAskCache.__krikbuzzAskCache = new Map();
+  }
+  return globalForAskCache.__krikbuzzAskCache;
 }
 
 export async function answerMatchQuestion(
@@ -255,38 +317,62 @@ export async function answerMatchQuestion(
     return "Play has not started yet in this match, so there is no match data to query yet.";
   }
 
+  if (isPredictiveOrExternal(question)) {
+    return "I cannot answer or predict that — I only report verified current stats from what has happened in this match so far.";
+  }
+
+  const latestSeq = balls[balls.length - 1]?.seq ?? match.lastSeq;
+  const cacheKey = `${match.id}:${match.currentCycle}:${latestSeq}:${question
+    .trim()
+    .toLowerCase()}`;
+  const cache = getAskCache();
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const ai = getGeminiClient();
-  if (!ai) {
+  if (!ai || !tryAcquireGeminiSlot("interactive")) {
     return deterministicFallbackAnswer(question, facts);
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: getGeminiModel(),
-      contents: `You are Krikbuzz Live's strictly factual match assistant.
+    const response = await withGeminiTimeout(12_000, (abortSignal) =>
+      ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: `You are Krikbuzz Live's strictly factual current-match assistant.
 RULES:
-1. Answer ONLY using the JSON MATCH FACTS below.
-2. NEVER invent, guess, or extrapolate any number, player, score, weather, salary, biography, future outcome, or external cricket trivia.
-3. If the JSON MATCH FACTS do not contain enough information to answer the question, respond clearly: "I cannot answer that from the stored match data."
-4. Keep the answer concise (1-3 sentences) and cite exact numbers from the JSON.
+1. Answer ONLY using the CURRENT MATCH FACTS JSON below.
+2. NEVER invent, guess, project, or predict anything — NO win predictions, NO projected/final scores, NO future over estimates, NO external player records or weather/trivia.
+3. State ONLY current figures literally present in the JSON (runs, wickets, overs, strike rates, economy rates, current batters/bowler, target, required rate, recent deliveries).
+4. If the question asks for a prediction, opinion, or anything not present in the CURRENT MATCH FACTS JSON, reply ONLY with: "I cannot answer that from the current live match stats."
+5. Keep the answer concise (1-3 sentences) and cite exact numbers from the JSON.
 
-MATCH FACTS:
+CURRENT MATCH FACTS:
 ${JSON.stringify(facts)}
 
 USER QUESTION:
 ${JSON.stringify(question)}`,
-      config: {
-        temperature: 0,
-      },
-    });
+        config: {
+          temperature: 0,
+          maxOutputTokens: 200,
+          abortSignal,
+        },
+      })
+    );
 
     const text = response.text?.trim();
     if (!text) {
       return deterministicFallbackAnswer(question, facts);
     }
+    if (cache.size >= 100) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(cacheKey, text);
     return text;
   } catch (err) {
-    console.warn("[Ask the Match] Gemini error, falling back:", err);
+    handleGeminiError("Ask the Match", err);
     return deterministicFallbackAnswer(question, facts);
   }
 }

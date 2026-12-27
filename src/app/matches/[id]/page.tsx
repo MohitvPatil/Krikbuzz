@@ -13,9 +13,17 @@ export default async function MatchDetailPage({
   const repo = getRepository();
   const matches = await repo.listMatches();
   const baseMatch = matches.find((m) => m.id === id) ?? null;
-  const initialBalls = baseMatch
-    ? await repo.getCycleBalls(baseMatch.id, baseMatch.currentCycle)
-    : [];
+
+  const [initialBalls, initialSummaries, initialChat, initialLeaderboard] =
+    baseMatch
+      ? await Promise.all([
+          repo.getCycleBalls(baseMatch.id, baseMatch.currentCycle),
+          repo.getInningsSummaries(baseMatch.id, baseMatch.currentCycle),
+          repo.getRecentChatMessages(baseMatch.id, 50),
+          repo.getLeaderboard(baseMatch.id),
+        ])
+      : [[], [], [], []];
+
   const initialMatch = baseMatch
     ? { ...baseMatch, scorecard: computeScorecard(baseMatch, initialBalls) }
     : null;
@@ -27,6 +35,9 @@ export default async function MatchDetailPage({
       initialMatch={initialMatch}
       initialMatches={matches}
       initialBalls={initialBalls}
+      initialSummaries={initialSummaries}
+      initialChat={initialChat}
+      initialLeaderboard={initialLeaderboard}
     />
   );
 }

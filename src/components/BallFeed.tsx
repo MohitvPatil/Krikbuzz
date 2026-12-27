@@ -26,7 +26,6 @@ export function BallFeed({ balls }: BallFeedProps) {
   }
 
   const visibleKeys = overKeys.slice(0, visibleOversCount);
-  const visibleBalls = visibleKeys.flatMap((k) => ballsByOver.get(k) || []);
   const remainingOvers = Math.max(0, overKeys.length - visibleOversCount);
 
   return (
@@ -47,45 +46,76 @@ export function BallFeed({ balls }: BallFeedProps) {
         )}
       </div>
 
-      {visibleBalls.length === 0 ? (
+      {visibleKeys.length === 0 ? (
         <div className="p-6 text-center text-sm text-gray-500">
           Waiting for the first delivery...
         </div>
       ) : (
         <>
           <div className="divide-y divide-gray-200">
-            {visibleBalls.map((ball) => {
-              const badge = getBallBadge(ball);
-              const overLabel = `${ball.over - 1}.${ball.ballInOver}`;
+            {visibleKeys.map((key) => {
+              const overBalls = ballsByOver.get(key) || [];
+              const first = overBalls[0];
+              const overRuns = overBalls.reduce((s, b) => s + b.totalRuns, 0);
+              const overWickets = overBalls.filter((b) => b.isWicket).length;
 
               return (
-                <article
-                  key={ball.seq}
-                  className="flex items-start gap-3 px-4 py-3"
-                >
-                  <div className="flex w-10 shrink-0 flex-col items-center gap-1 pt-0.5">
-                    <span
-                      className={`flex h-7 min-w-7 items-center justify-center rounded-full border px-1 text-[11px] font-bold tabular-nums ${badge.classes}`}
-                    >
-                      {badge.label}
+                <div key={key}>
+                  <div className="flex items-center justify-between bg-gray-50/90 px-4 py-1.5 text-[11px] font-semibold text-gray-600 tabular-nums">
+                    <span>
+                      Inn {first.innings} • Over {first.over} (
+                      {first.battingTeam})
                     </span>
-                    <span className="text-[11px] font-semibold text-gray-500 tabular-nums">
-                      {overLabel}
+                    <span>
+                      {overRuns} run{overRuns === 1 ? "" : "s"}
+                      {overWickets > 0
+                        ? ` • ${overWickets} wkt${overWickets === 1 ? "" : "s"}`
+                        : ""}
                     </span>
                   </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-gray-800">
-                      {ball.bowler} to {ball.batsman}
-                    </div>
-                    <p className="mt-1 min-h-[40px] text-sm leading-snug text-gray-800">
-                      {ball.commentary ||
-                        (ball.isWicket
-                          ? `WICKET! ${ball.dismissedPlayer || ball.batsman} is ${ball.wicketType || "out"}.`
-                          : `${ball.totalRuns} run${ball.totalRuns === 1 ? "" : "s"}.`)}
-                    </p>
+                  <div className="divide-y divide-gray-100">
+                    {overBalls.map((ball) => {
+                      const badge = getBallBadge(ball);
+                      const overLabel = `${ball.over - 1}.${ball.ballInOver}`;
+                      const rowHighlight = ball.isWicket
+                        ? "border-l-2 border-l-red-600 bg-red-50/35"
+                        : ball.runsBat >= 4
+                          ? "border-l-2 border-l-[#007a5e] bg-emerald-50/25"
+                          : "";
+
+                      return (
+                        <article
+                          key={ball.seq}
+                          className={`flex items-start gap-3 px-4 py-3 ${rowHighlight}`}
+                        >
+                          <div className="flex w-10 shrink-0 flex-col items-center gap-1 pt-0.5">
+                            <span
+                              className={`flex h-7 min-w-7 items-center justify-center rounded-full border px-1 text-[11px] font-bold tabular-nums ${badge.classes}`}
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="text-[11px] font-semibold text-gray-500 tabular-nums">
+                              {overLabel}
+                            </span>
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold text-gray-800">
+                              {ball.bowler} to {ball.batsman}
+                            </div>
+                            <p className="mt-1 min-h-[40px] text-sm leading-snug text-gray-800">
+                              {ball.commentary ||
+                                (ball.isWicket
+                                  ? `WICKET! ${ball.dismissedPlayer || ball.batsman} is ${ball.wicketType || "out"}.`
+                                  : `${ball.totalRuns} run${ball.totalRuns === 1 ? "" : "s"}.`)}
+                            </p>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
-                </article>
+                </div>
               );
             })}
           </div>

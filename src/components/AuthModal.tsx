@@ -174,6 +174,10 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             />
           </div>
 
+          <p className="rounded border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+            Please remember the credentials.
+          </p>
+
           {error && (
             <div
               role="alert"

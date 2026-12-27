@@ -1,7 +1,13 @@
 import type { BallEvent, MatchScorecard } from "@/lib/cricket/types";
 import { getRepository } from "@/lib/db";
 import { getWsHub } from "@/lib/ws/hub";
-import { getGeminiClient, getGeminiModel } from "./gemini";
+import {
+  getGeminiClient,
+  getGeminiModel,
+  handleGeminiError,
+  tryAcquireGeminiSlot,
+  withGeminiTimeout,
+} from "./gemini";
 
 function fallbackCommentary(ball: BallEvent, scorecard: MatchScorecard): string {
   const inn = scorecard.innings.find((i) => i.innings === ball.innings);
@@ -62,7 +68,13 @@ export async function generateAndPublishCommentary(
 
   let commentary = fallbackCommentary(ball, scorecard);
 
-  if (ai) {
+  const isKeyBall =
+    ball.matchId === "demo" ||
+    ball.isWicket ||
+    ball.runsBat >= 4 ||
+    ball.ballInOver === 6;
+
+  if (ai && isKeyBall && tryAcquireGeminiSlot("background")) {
     try {
       const factPayload = {
         delivery: `${ball.over - 1}.${ball.ballInOver}`,
@@ -79,25 +91,24 @@ export async function generateAndPublishCommentary(
         teamScore: inn ? `${inn.runs}/${inn.wickets} in ${inn.overs} ov` : null,
       };
 
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-
-      const response = await ai.models.generateContent({
-        model: getGeminiModel(),
-        contents: `You are a live cricket commentator. Write ONE energetic commentary sentence (max 22 words) describing ONLY this ball using ONLY the facts below. Never invent any stats or player events not in the JSON.\nFacts: ${JSON.stringify(factPayload)}`,
-        config: {
-          temperature: 0.4,
-          abortSignal: controller.signal,
-        },
-      });
-      clearTimeout(timeout);
+      const response = await withGeminiTimeout(10_000, (abortSignal) =>
+        ai.models.generateContent({
+          model: getGeminiModel(),
+          contents: `You are a live cricket commentator. Write ONE energetic commentary sentence (max 22 words) describing ONLY this current ball using ONLY the JSON facts below. Never invent any stats, players, or predictions.\nFacts: ${JSON.stringify(factPayload)}`,
+          config: {
+            temperature: 0.2,
+            maxOutputTokens: 64,
+            abortSignal,
+          },
+        })
+      );
 
       const generated = response.text?.trim().replace(/\s+/g, " ");
       if (generated && generated.length > 5 && generated.length <= 240) {
         commentary = generated;
       }
-    } catch {
-      // Keep deterministic fallback so live commentary never fails or blocks
+    } catch (err) {
+      handleGeminiError("Commentary", err);
     }
   }
 

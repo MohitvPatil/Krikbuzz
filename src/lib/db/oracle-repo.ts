@@ -83,6 +83,7 @@ function mapMatchRow(row: Record<string, unknown>): MatchInfo {
     currentCycle: Number(row.CURRENT_CYCLE),
     lastSeq: Number(row.LAST_SEQ),
     venue: row.VENUE ? String(row.VENUE) : null,
+    scheduledAt: row.SCHEDULED_AT ? String(row.SCHEDULED_AT) : null,
   };
 }
 
@@ -96,26 +97,93 @@ export class OracleRepository implements MatchRepository {
 
   private async initSchemaAndSeed(): Promise<void> {
     await withOracleConnection(async (conn) => {
-      for (const stmt of SCHEMA_STATEMENTS) {
-        try {
-          await conn.execute(stmt);
-        } catch (err: unknown) {
-          const oraErr = err as { errorNum?: number };
-          if (oraErr.errorNum && ALREADY_EXISTS_CODES.has(oraErr.errorNum)) {
-            continue;
+      const existingTablesRes = await conn.execute<{ TABLE_NAME: string }>(
+        `SELECT table_name FROM user_tables`
+      );
+      const existingTables = new Set(
+        (existingTablesRes.rows || []).map((r) => String(r.TABLE_NAME).toUpperCase())
+      );
+
+      const matchColsRes = await conn.execute<{ COLUMN_NAME: string }>(
+        `SELECT column_name FROM user_tab_columns WHERE table_name = 'MATCHES'`
+      );
+      const existingMatchCols = new Set(
+        (matchColsRes.rows || []).map((r) => String(r.COLUMN_NAME).toUpperCase())
+      );
+
+      const existingIndexesRes = await conn.execute<{ INDEX_NAME: string }>(
+        `SELECT index_name FROM user_indexes`
+      );
+      const existingIndexes = new Set(
+        (existingIndexesRes.rows || []).map((r) => String(r.INDEX_NAME).toUpperCase())
+      );
+
+      const requiredTables = [
+        "USERS",
+        "MATCHES",
+        "BALLS",
+        "PREDICTIONS",
+        "CHAT_MESSAGES",
+        "INNINGS_SUMMARIES",
+        "PUSH_SUBSCRIPTIONS",
+      ];
+      const requiredMatchCols = ["FORMAT", "INNINGS_LIMIT", "SCHEDULED_AT"];
+      const requiredIndexes = [
+        "IDX_BALLS_MATCH_CYCLE_SEQ",
+        "IDX_PRED_MATCH_OVER",
+        "IDX_CHAT_MATCH_TIME",
+      ];
+
+      const needsSchemaDdl =
+        requiredTables.some((t) => !existingTables.has(t)) ||
+        requiredMatchCols.some((c) => !existingMatchCols.has(c)) ||
+        requiredIndexes.some((idx) => !existingIndexes.has(idx));
+
+      if (needsSchemaDdl) {
+        for (const stmt of SCHEMA_STATEMENTS) {
+          const upper = stmt.trim().toUpperCase();
+          if (upper.startsWith("CREATE TABLE ")) {
+            const tbl = upper.split(/\s+/)[2];
+            if (tbl && existingTables.has(tbl)) continue;
+          } else if (upper.startsWith("CREATE INDEX ")) {
+            const idx = upper.split(/\s+/)[2];
+            if (idx && existingIndexes.has(idx)) continue;
+          } else if (upper.startsWith("ALTER TABLE MATCHES ADD (")) {
+            const colMatch = upper.match(/ADD\s*\(\s*([A-Z0-9_]+)/);
+            if (colMatch?.[1] && existingMatchCols.has(colMatch[1])) continue;
           }
-          throw err;
+
+          try {
+            await conn.execute(stmt);
+          } catch (err: unknown) {
+            const oraErr = err as { errorNum?: number };
+            if (
+              oraErr.errorNum &&
+              (ALREADY_EXISTS_CODES.has(oraErr.errorNum) || oraErr.errorNum === 54)
+            ) {
+              continue;
+            }
+            throw err;
+          }
         }
       }
 
+      const existingMatchIdsRes = await conn.execute<{ ID: string }>(
+        `SELECT id FROM matches`
+      );
+      const existingMatchIds = new Set(
+        (existingMatchIdsRes.rows || []).map((r) => String(r.ID))
+      );
+
       for (const m of DEFAULT_MATCHES) {
+        if (existingMatchIds.has(m.id)) continue;
         await conn.execute(
           `MERGE INTO matches t
            USING (SELECT :id AS id FROM DUAL) s
            ON (t.id = s.id)
            WHEN NOT MATCHED THEN
-             INSERT (id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue)
-             VALUES (:id, :title, :format, :innings_limit, :team_a, :team_a_short, :team_b, :team_b_short, :overs_limit, :status, :current_cycle, :last_seq, :venue)`,
+             INSERT (id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short, overs_limit, status, current_cycle, last_seq, venue, scheduled_at)
+             VALUES (:id, :title, :format, :innings_limit, :team_a, :team_a_short, :team_b, :team_b_short, :overs_limit, :status, :current_cycle, :last_seq, :venue, :scheduled_at)`,
           {
             id: m.id,
             title: m.title,
@@ -130,6 +198,7 @@ export class OracleRepository implements MatchRepository {
             current_cycle: m.currentCycle,
             last_seq: m.lastSeq,
             venue: m.venue,
+            scheduled_at: m.scheduledAt ?? null,
           },
           { autoCommit: true }
         );
@@ -138,26 +207,32 @@ export class OracleRepository implements MatchRepository {
       const adminEmail = (
         process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
       ).toLowerCase();
-      const passwordHash = await bcrypt.hash(
-        process.env.ADMIN_PASSWORD || "AdminPass123!",
-        10
+      const adminCheck = await conn.execute<{ ID: string }>(
+        `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
+        { email: adminEmail }
       );
+      if (!adminCheck.rows || adminCheck.rows.length === 0) {
+        const passwordHash = await bcrypt.hash(
+          process.env.ADMIN_PASSWORD || "AdminPass123!",
+          10
+        );
 
-      await conn.execute(
-        `MERGE INTO users u
-         USING (SELECT :email AS email FROM DUAL) s
-         ON (LOWER(u.email) = LOWER(s.email))
-         WHEN NOT MATCHED THEN
-           INSERT (id, email, password_hash, name, role)
-           VALUES (:id, :email, :password_hash, :name, 'admin')`,
-        {
-          id: crypto.randomUUID(),
-          email: adminEmail,
-          password_hash: passwordHash,
-          name: process.env.ADMIN_NAME || "Match Admin",
-        },
-        { autoCommit: true }
-      );
+        await conn.execute(
+          `MERGE INTO users u
+           USING (SELECT :email AS email FROM DUAL) s
+           ON (LOWER(u.email) = LOWER(s.email))
+           WHEN NOT MATCHED THEN
+             INSERT (id, email, password_hash, name, role)
+             VALUES (:id, :email, :password_hash, :name, 'admin')`,
+          {
+            id: crypto.randomUUID(),
+            email: adminEmail,
+            password_hash: passwordHash,
+            name: process.env.ADMIN_NAME || "Match Admin",
+          },
+          { autoCommit: true }
+        );
+      }
     });
   }
 
@@ -241,9 +316,9 @@ export class OracleRepository implements MatchRepository {
     await this.ensureInitialized();
     const rows = await queryRows<Record<string, unknown>>(
       `SELECT id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short,
-              overs_limit, status, current_cycle, last_seq, venue
+              overs_limit, status, current_cycle, last_seq, venue, scheduled_at
        FROM matches
-       ORDER BY CASE WHEN id = 'demo' THEN 0 ELSE 1 END, created_at DESC`
+       ORDER BY CASE WHEN id = 'demo' THEN 0 WHEN status = 'live' THEN 1 ELSE 2 END, id ASC`
     );
     return rows.map(mapMatchRow);
   }
@@ -252,7 +327,7 @@ export class OracleRepository implements MatchRepository {
     await this.ensureInitialized();
     const rows = await queryRows<Record<string, unknown>>(
       `SELECT id, title, format, innings_limit, team_a, team_a_short, team_b, team_b_short,
-              overs_limit, status, current_cycle, last_seq, venue
+              overs_limit, status, current_cycle, last_seq, venue, scheduled_at
        FROM matches
        WHERE id = :id`,
       { id }

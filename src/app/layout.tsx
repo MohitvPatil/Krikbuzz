@@ -6,6 +6,11 @@ export const metadata: Metadata = {
   description:
     "Live ball-by-ball cricket scores, commentary, over predictions, fan chat, and match Q&A.",
   manifest: "/manifest.json",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: ["/icon.svg"],
+    apple: ["/icon.svg"],
+  },
 };
 
 export const viewport: Viewport = {

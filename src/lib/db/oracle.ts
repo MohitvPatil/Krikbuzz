@@ -15,16 +15,16 @@ const globalForOracle = globalThis as unknown as {
 
 export function isOracleConfigured(): boolean {
   return Boolean(
-    process.env.ORACLE_USER &&
-      process.env.ORACLE_PASSWORD &&
-      process.env.ORACLE_CONNECT_STRING
+    process.env.ORACLE_USER?.trim() &&
+      process.env.ORACLE_PASSWORD?.trim() &&
+      process.env.ORACLE_CONNECT_STRING?.trim()
   );
 }
 
 function buildPoolConfig(): oracledb.PoolAttributes {
-  const user = process.env.ORACLE_USER;
-  const password = process.env.ORACLE_PASSWORD;
-  const connectString = process.env.ORACLE_CONNECT_STRING;
+  const user = process.env.ORACLE_USER?.trim();
+  const password = process.env.ORACLE_PASSWORD?.trim();
+  const connectString = process.env.ORACLE_CONNECT_STRING?.trim();
 
   if (!user || !password || !connectString) {
     throw new Error(
@@ -36,10 +36,15 @@ function buildPoolConfig(): oracledb.PoolAttributes {
     user,
     password,
     connectString,
-    poolMin: Number(process.env.ORACLE_POOL_MIN || 1),
-    poolMax: Number(process.env.ORACLE_POOL_MAX || 10),
+    poolMin: Number(process.env.ORACLE_POOL_MIN || 0),
+    poolMax: Number(process.env.ORACLE_POOL_MAX || 8),
     poolIncrement: 1,
-    poolTimeout: 60,
+    poolTimeout: 30,
+    poolPingInterval: 10,
+    poolPingTimeout: 3000,
+    queueTimeout: 15000,
+    connectTimeout: 10,
+    transportConnectTimeout: 8,
   };
 
   const walletDir = process.env.ORACLE_WALLET_DIR?.trim();
@@ -47,12 +52,20 @@ function buildPoolConfig(): oracledb.PoolAttributes {
     const resolvedWallet = path.resolve(process.cwd(), walletDir);
     config.configDir = resolvedWallet;
     config.walletLocation = resolvedWallet;
-    if (process.env.ORACLE_WALLET_PASSWORD) {
-      config.walletPassword = process.env.ORACLE_WALLET_PASSWORD;
+    if (process.env.ORACLE_WALLET_PASSWORD?.trim()) {
+      config.walletPassword = process.env.ORACLE_WALLET_PASSWORD.trim();
     }
   }
 
   return config;
+}
+
+async function resetOraclePool(pool?: oracledb.Pool): Promise<void> {
+  globalForOracle.__krikbuzzOraclePool = undefined;
+  globalForOracle.__krikbuzzOraclePoolPromise = undefined;
+  if (pool) {
+    await pool.close(0).catch(() => {});
+  }
 }
 
 export async function getOraclePool(): Promise<oracledb.Pool> {
@@ -78,11 +91,20 @@ export async function withOracleConnection<T>(
   fn: (conn: oracledb.Connection) => Promise<T>
 ): Promise<T> {
   const pool = await getOraclePool();
-  const conn = await pool.getConnection();
+  let conn: oracledb.Connection;
+  try {
+    conn = await pool.getConnection();
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === "NJS-040" || code === "NJS-064" || code === "NJS-065") {
+      void resetOraclePool(pool);
+    }
+    throw err;
+  }
   try {
     return await fn(conn);
   } finally {
-    await conn.close();
+    await conn.close().catch(() => {});
   }
 }
 

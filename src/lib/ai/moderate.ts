@@ -1,4 +1,11 @@
-import { getGeminiClient, getGeminiModel } from "./gemini";
+import {
+  getGeminiClient,
+  getGeminiModel,
+  handleGeminiError,
+  parseGeminiJson,
+  tryAcquireGeminiSlot,
+  withGeminiTimeout,
+} from "./gemini";
 
 export interface ModerationResult {
   allowed: boolean;
@@ -30,27 +37,32 @@ export async function moderateChatText(text: string): Promise<ModerationResult> 
   }
 
   const ai = getGeminiClient();
-  if (!ai) {
+  if (!ai || !tryAcquireGeminiSlot("interactive")) {
     return { allowed: true };
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: getGeminiModel(),
-      contents: `Classify whether the following live cricket fan chat message contains abuse, hate speech, harassment, profanity, slurs, threats, or spam.
+    const response = await withGeminiTimeout(8_000, (abortSignal) =>
+      ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: `Classify whether the following live cricket fan chat message contains abuse, hate speech, harassment, profanity, slurs, threats, or spam.
 Reply strictly with JSON: {"allowed": true|false, "reason": "short reason if blocked"}.
 Allow normal cricket banter, cheering, emojis, and mild frustration about a match (e.g., "bad shot!", "what a drop!").
 Message: ${JSON.stringify(trimmed)}`,
-      config: {
-        responseMimeType: "application/json",
-        temperature: 0,
-      },
-    });
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0,
+          maxOutputTokens: 100,
+          abortSignal,
+        },
+      })
+    );
 
-    const raw = response.text?.trim();
-    if (!raw) return { allowed: true };
+    const parsed = parseGeminiJson<{ allowed?: boolean; reason?: string }>(
+      response.text
+    );
+    if (!parsed) return { allowed: true };
 
-    const parsed = JSON.parse(raw) as { allowed?: boolean; reason?: string };
     if (parsed.allowed === false) {
       return {
         allowed: false,
@@ -59,7 +71,7 @@ Message: ${JSON.stringify(trimmed)}`,
     }
     return { allowed: true };
   } catch (err) {
-    console.warn("[Moderation] Gemini error, using deterministic result:", err);
+    handleGeminiError("Moderation", err);
     return { allowed: true };
   }
 }

@@ -1,5 +1,4 @@
 import { loadEnvFiles } from "@/lib/env";
-import { FileRepository } from "./file-repo";
 import { MemoryRepository } from "./memory-repo";
 import { isOracleConfigured } from "./oracle";
 import { OracleRepository } from "./oracle-repo";
@@ -22,13 +21,16 @@ export function getRepository(): MatchRepository {
   if (mode === "memory") {
     globalForRepo.__krikbuzzRepo = new MemoryRepository();
     globalForRepo.__krikbuzzRepoMode = "memory";
-  } else if (mode === "oracle" || (mode !== "file" && isOracleConfigured())) {
+  } else if (isOracleConfigured()) {
     globalForRepo.__krikbuzzRepo = new OracleRepository();
     globalForRepo.__krikbuzzRepoMode = "oracle";
+  } else if (mode === "oracle") {
+    throw new Error(
+      "DB_MODE=oracle is set, but ORACLE_USER, ORACLE_PASSWORD, or ORACLE_CONNECT_STRING is missing."
+    );
   } else {
-    globalForRepo.__krikbuzzRepo = new FileRepository();
-    globalForRepo.__krikbuzzRepoMode = "file";
-    console.log("[Krikbuzz DB] Using local /data JSON file store.");
+    globalForRepo.__krikbuzzRepo = new MemoryRepository();
+    globalForRepo.__krikbuzzRepoMode = "memory";
   }
 
   return globalForRepo.__krikbuzzRepo;
@@ -36,5 +38,5 @@ export function getRepository(): MatchRepository {
 
 export function getRepositoryMode(): string {
   getRepository();
-  return globalForRepo.__krikbuzzRepoMode || "file";
+  return globalForRepo.__krikbuzzRepoMode || "memory";
 }

@@ -311,7 +311,7 @@ export async function deliverBall(
     );
 
     if (scoredCount > 0) {
-      const leaderboard = await repo.getLeaderboard(matchId, match.currentCycle);
+      const leaderboard = await repo.getLeaderboard(matchId);
       await hub.publishEvent(matchId, {
         type: "leaderboard",
         matchId,

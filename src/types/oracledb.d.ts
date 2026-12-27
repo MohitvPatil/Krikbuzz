@@ -15,6 +15,11 @@ declare module "oracledb" {
     poolMax?: number;
     poolIncrement?: number;
     poolTimeout?: number;
+    poolPingInterval?: number;
+    poolPingTimeout?: number;
+    queueTimeout?: number;
+    connectTimeout?: number;
+    transportConnectTimeout?: number;
     configDir?: string;
     walletLocation?: string;
     walletPassword?: string;

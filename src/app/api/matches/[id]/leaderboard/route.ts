@@ -13,7 +13,7 @@ export async function GET(
       return NextResponse.json({ error: "Match not found" }, { status: 404 });
     }
 
-    const leaderboard = await repo.getLeaderboard(id, match.currentCycle);
+    const leaderboard = await repo.getLeaderboard(id);
     return NextResponse.json(
       { matchId: id, cycleId: match.currentCycle, leaderboard },
       { status: 200 }

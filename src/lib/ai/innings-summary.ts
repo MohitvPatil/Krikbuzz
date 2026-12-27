@@ -6,7 +6,14 @@ import type {
 } from "@/lib/cricket/types";
 import { getRepository } from "@/lib/db";
 import { getWsHub } from "@/lib/ws/hub";
-import { getGeminiClient, getGeminiModel } from "./gemini";
+import {
+  getGeminiClient,
+  getGeminiModel,
+  handleGeminiError,
+  parseGeminiJson,
+  tryAcquireGeminiSlot,
+  withGeminiTimeout,
+} from "./gemini";
 
 function buildDeterministicHighlights(
   match: MatchInfo,
@@ -68,7 +75,7 @@ export async function generateAndPublishInningsSummary(
   );
 
   const ai = getGeminiClient();
-  if (ai) {
+  if (ai && tryAcquireGeminiSlot("background")) {
     try {
       const stats = {
         innings: inningsNum,
@@ -86,27 +93,30 @@ export async function generateAndPublishInningsSummary(
           .slice(0, 3),
       };
 
-      const response = await ai.models.generateContent({
-        model: getGeminiModel(),
-        contents: `Generate exactly 3 concise cricket innings highlights (each <= 22 words) grounded ONLY in the JSON below. Return strictly JSON: {"highlights": ["...", "...", "..."]}.\nData: ${JSON.stringify(stats)}`,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-        },
-      });
+      const response = await withGeminiTimeout(12_000, (abortSignal) =>
+        ai.models.generateContent({
+          model: getGeminiModel(),
+          contents: `Generate exactly 3 concise cricket innings highlights (each <= 22 words) grounded ONLY in the JSON below. Return strictly JSON: {"highlights": ["...", "...", "..."]}.\nData: ${JSON.stringify(stats)}`,
+          config: {
+            responseMimeType: "application/json",
+            temperature: 0.2,
+            maxOutputTokens: 200,
+            abortSignal,
+          },
+        })
+      );
 
-      const parsed = JSON.parse(response.text || "{}") as {
-        highlights?: string[];
-      };
+      const parsed = parseGeminiJson<{ highlights?: string[] }>(response.text);
       if (
+        parsed &&
         Array.isArray(parsed.highlights) &&
         parsed.highlights.length === 3 &&
         parsed.highlights.every((h) => typeof h === "string" && h.trim().length > 0)
       ) {
         highlights = parsed.highlights.map((h) => h.trim());
       }
-    } catch {
-      // Keep deterministic highlights
+    } catch (err) {
+      handleGeminiError("Innings Summary", err);
     }
   }
 

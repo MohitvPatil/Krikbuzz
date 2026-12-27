@@ -1,12 +1,31 @@
+# Dependencies
 node_modules/
+
+# Next.js build & TypeScript caches
 .next/
 .next-*/
 out/
 dist/
+build/
+*.tsbuildinfo
+.eslintcache
+
+# Environment, secrets & wallets
 .env
-.env.local
+.env*.local
+!.env.example
 wallet/
+
+# Logs, coverage & OS artifacts
 *.log
+npm-debug.log*
 coverage/
+.DS_Store
+Thumbs.db
+
+# Local planning & seed files
 plan.md
 /data/*.json
+/data/*.tmp
+
+/data/*.tmp

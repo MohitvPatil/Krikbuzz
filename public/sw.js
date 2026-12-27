@@ -1,11 +1,13 @@
-const CACHE_NAME = "krikbuzz-live-v2";
+const CACHE_NAME = "krikbuzz-live-v3";
 const APP_SHELL = ["/", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) =>
+        Promise.allSettled(APP_SHELL.map((url) => cache.add(url)))
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -22,6 +24,20 @@ self.addEventListener("activate", (event) => {
       .then(() => self.clients.claim())
   );
 });
+
+function isStaticAsset(pathname) {
+  return (
+    pathname.startsWith("/_next/static/") ||
+    pathname.startsWith("/_next/image") ||
+    pathname === "/manifest.json" ||
+    pathname === "/icon.svg" ||
+    pathname.endsWith(".css") ||
+    pathname.endsWith(".js") ||
+    pathname.endsWith(".woff2") ||
+    pathname.endsWith(".svg") ||
+    pathname.endsWith(".png")
+  );
+}
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -55,13 +71,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App shell & navigation requests
-  if (
-    request.mode === "navigate" ||
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname === "/manifest.json" ||
-    url.pathname === "/icon.svg"
-  ) {
+  // Static assets (CSS, JS chunks, icons, fonts): cache-first so styles never break offline
+  if (isStaticAsset(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then(async (cached) => {
+        if (cached) return cached;
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        } catch {
+          return Response.error();
+        }
+      })
+    );
+    return;
+  }
+
+  // HTML page navigations (network-first, fallback to cached page or app shell)
+  if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
