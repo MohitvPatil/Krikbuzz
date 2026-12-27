@@ -88,6 +88,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `/api/matches/[id]/chat` | `GET`, `POST` | Public / Bearer | Fetch or post moderated fan chat |
 | `/api/matches/[id]/ask` | `POST` | Public | Grounded "Ask the Match" Q&A |
 | `/api/live/tick` | `POST` | Public | Serverless throttled simulator tick |
+| `/api/cron/keepalive` | `GET` | Optional `CRON_SECRET` | Vercel Cron keepalive (`SELECT 1 FROM DUAL` every 3 days) |
 | `/api/push/subscribe` | `POST` | Optional | Register Web Push subscription |
 
 ---

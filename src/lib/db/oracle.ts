@@ -21,31 +21,46 @@ export function isOracleConfigured(): boolean {
   );
 }
 
+function sanitizeConnectString(raw: string): string {
+  // OCI Console defaults to retry_count=20,retry_delay=3, which stalls oracledb's
+  // serial background pool thread for up to 60s and triggers NJS-040 queue timeouts.
+  return raw
+    .replace(/\(retry_count\s*=\s*\d+\)/gi, (m) => {
+      const n = Number(m.match(/\d+/)?.[0] ?? 2);
+      return `(retry_count=${Math.min(n, 2)})`;
+    })
+    .replace(/\(retry_delay\s*=\s*\d+\)/gi, (m) => {
+      const n = Number(m.match(/\d+/)?.[0] ?? 1);
+      return `(retry_delay=${Math.min(n, 1)})`;
+    });
+}
+
 function buildPoolConfig(): oracledb.PoolAttributes {
   const user = process.env.ORACLE_USER?.trim();
   const password = process.env.ORACLE_PASSWORD?.trim();
-  const connectString = process.env.ORACLE_CONNECT_STRING?.trim();
+  const rawConnectString = process.env.ORACLE_CONNECT_STRING?.trim();
 
-  if (!user || !password || !connectString) {
+  if (!user || !password || !rawConnectString) {
     throw new Error(
       "Oracle DB is not configured. Set ORACLE_USER, ORACLE_PASSWORD, and ORACLE_CONNECT_STRING in .env"
     );
   }
 
+  const connectString = sanitizeConnectString(rawConnectString);
   const isServerless = Boolean(process.env.VERCEL);
   const config: oracledb.PoolAttributes = {
     user,
     password,
     connectString,
     poolMin: Number(process.env.ORACLE_POOL_MIN || 0),
-    poolMax: Number(process.env.ORACLE_POOL_MAX || (isServerless ? 4 : 8)),
+    poolMax: Number(process.env.ORACLE_POOL_MAX || (isServerless ? 1 : 2)),
     poolIncrement: 1,
-    poolTimeout: isServerless ? 15 : 30,
-    poolPingInterval: isServerless ? 0 : 10,
+    poolTimeout: isServerless ? 15 : 60,
+    poolPingInterval: isServerless ? -1 : 15,
     poolPingTimeout: 3000,
-    queueTimeout: Number(process.env.ORACLE_QUEUE_TIMEOUT || 25000),
-    connectTimeout: 15,
-    transportConnectTimeout: 12,
+    queueTimeout: Number(process.env.ORACLE_QUEUE_TIMEOUT || 12000),
+    connectTimeout: 10,
+    transportConnectTimeout: 8,
   };
 
   const walletDir = process.env.ORACLE_WALLET_DIR?.trim();
@@ -92,7 +107,6 @@ export async function getOraclePool(): Promise<oracledb.Pool> {
 
 const TRANSIENT_CODES = new Set([
   "NJS-003",
-  "NJS-040",
   "NJS-064",
   "NJS-065",
   "NJS-500",
@@ -122,7 +136,7 @@ export async function withOracleConnection<T>(
   fn: (conn: oracledb.Connection) => Promise<T>
 ): Promise<T> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const pool = await getOraclePool();
     let conn: oracledb.Connection | null = null;
     try {
@@ -130,10 +144,11 @@ export async function withOracleConnection<T>(
       return await fn(conn);
     } catch (err: unknown) {
       lastError = err;
-      if (attempt === 0 && isTransientOracleError(err)) {
+      if (attempt < 2 && isTransientOracleError(err)) {
         await conn?.close().catch(() => {});
         conn = null;
         await resetOraclePool(pool);
+        await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
         continue;
       }
       throw err;

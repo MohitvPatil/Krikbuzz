@@ -34,27 +34,25 @@ async function runThrottledTick(
   const bgTasks: Array<Promise<unknown>> = [];
   let deliveredCount = 0;
 
-  await Promise.all(
-    liveMatches.map(async (m) => {
-      if (m.lastSeq > 0) {
-        const recent = await repo.getBallsSince(
-          m.id,
-          Math.max(0, m.lastSeq - 1)
-        );
-        const latest = recent[recent.length - 1];
-        if (latest) {
-          const ageMs = Date.now() - new Date(latest.createdAt).getTime();
-          if (Number.isFinite(ageMs) && ageMs < intervalMs - 250) {
-            return;
-          }
+  for (const m of liveMatches) {
+    if (m.lastSeq > 0) {
+      const recent = await repo.getBallsSince(
+        m.id,
+        Math.max(0, m.lastSeq - 1)
+      );
+      const latest = recent[recent.length - 1];
+      if (latest) {
+        const ageMs = Date.now() - new Date(latest.createdAt).getTime();
+        if (Number.isFinite(ageMs) && ageMs < intervalMs - 250) {
+          continue;
         }
       }
+    }
 
-      const res = await deliverBall(m.id);
-      deliveredCount += 1;
-      bgTasks.push(...res.backgroundTasks);
-    })
-  );
+    const res = await deliverBall(m.id);
+    deliveredCount += 1;
+    bgTasks.push(...res.backgroundTasks);
+  }
 
   globalForTick.__krikbuzzLastServerlessTickAt = Date.now();
 

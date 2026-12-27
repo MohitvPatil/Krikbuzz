@@ -11,22 +11,26 @@ export default async function MatchDetailPage({
 }) {
   const { id } = await params;
   const repo = getRepository();
-  const matches = await repo.listMatches();
+  const [rawMatches, ballsByMatch] = await Promise.all([
+    repo.listMatches(),
+    repo.getAllCurrentCycleBalls(),
+  ]);
+  const matches = rawMatches.map((m) => ({
+    ...m,
+    scorecard: computeScorecard(m, ballsByMatch.get(m.id) ?? []),
+  }));
   const baseMatch = matches.find((m) => m.id === id) ?? null;
+  const initialBalls = baseMatch ? (ballsByMatch.get(baseMatch.id) ?? []) : [];
 
-  const [initialBalls, initialSummaries, initialChat, initialLeaderboard] =
-    baseMatch
-      ? await Promise.all([
-          repo.getCycleBalls(baseMatch.id, baseMatch.currentCycle),
-          repo.getInningsSummaries(baseMatch.id, baseMatch.currentCycle),
-          repo.getRecentChatMessages(baseMatch.id, 50),
-          repo.getLeaderboard(baseMatch.id),
-        ])
-      : [[], [], [], []];
+  const [initialSummaries, initialChat, initialLeaderboard] = baseMatch
+    ? await Promise.all([
+        repo.getInningsSummaries(baseMatch.id, baseMatch.currentCycle),
+        repo.getRecentChatMessages(baseMatch.id, 50),
+        repo.getLeaderboard(baseMatch.id),
+      ])
+    : [[], [], []];
 
-  const initialMatch = baseMatch
-    ? { ...baseMatch, scorecard: computeScorecard(baseMatch, initialBalls) }
-    : null;
+  const initialMatch = baseMatch;
 
   return (
     <MatchCentre

@@ -1,4 +1,4 @@
-const CACHE_NAME = "krikbuzz-live-v3";
+const CACHE_NAME = "krikbuzz-live-v4";
 const APP_SHELL = ["/", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -71,7 +71,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets (CSS, JS chunks, icons, fonts): cache-first so styles never break offline
+  // Static assets (CSS, JS chunks, icons, fonts): cache-first with ignoreSearch fallback so styles never break offline
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
       caches.match(request).then(async (cached) => {
@@ -84,6 +84,17 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         } catch {
+          const noSearchMatch = await caches.match(request, { ignoreSearch: true });
+          if (noSearchMatch) return noSearchMatch;
+          if (url.pathname.endsWith(".css")) {
+            const cache = await caches.open(CACHE_NAME);
+            const keys = await cache.keys();
+            const cssKey = keys.find((k) => new URL(k.url).pathname.endsWith(".css"));
+            if (cssKey) {
+              const cssCached = await cache.match(cssKey);
+              if (cssCached) return cssCached;
+            }
+          }
           return Response.error();
         }
       })
@@ -103,8 +114,11 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || (await caches.match("/")) || Response.error();
+          const cached =
+            (await caches.match(request)) ||
+            (await caches.match(request, { ignoreSearch: true })) ||
+            (await caches.match("/"));
+          return cached || Response.error();
         })
     );
   }

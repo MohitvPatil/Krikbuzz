@@ -51,7 +51,7 @@ export const DEFAULT_MATCHES: MatchInfo[] = [
     scheduledAt: "2026-12-27T18:30:00Z",
   },
 
-  // ODI (1 live + 2 upcoming)
+  // ODI (upcoming)
   {
     id: "odi-live",
     title: "India vs New Zealand",
@@ -62,11 +62,11 @@ export const DEFAULT_MATCHES: MatchInfo[] = [
     teamB: "New Zealand",
     teamBShort: "NZ",
     oversLimit: 50,
-    status: "live",
+    status: "upcoming",
     currentCycle: 1,
     lastSeq: 0,
     venue: "Narendra Modi Stadium, Ahmedabad",
-    scheduledAt: null,
+    scheduledAt: "2026-12-28T08:00:00Z",
   },
   {
     id: "odi-2",
@@ -101,7 +101,7 @@ export const DEFAULT_MATCHES: MatchInfo[] = [
     scheduledAt: "2026-12-28T09:00:00Z",
   },
 
-  // TEST (1 live + 2 upcoming)
+  // TEST (upcoming)
   {
     id: "test-live",
     title: "India vs England",
@@ -112,11 +112,11 @@ export const DEFAULT_MATCHES: MatchInfo[] = [
     teamB: "England",
     teamBShort: "ENG",
     oversLimit: 90,
-    status: "live",
+    status: "upcoming",
     currentCycle: 1,
     lastSeq: 0,
     venue: "Lord's, London",
-    scheduledAt: null,
+    scheduledAt: "2026-12-29T10:30:00Z",
   },
   {
     id: "test-2",

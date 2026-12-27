@@ -5,18 +5,19 @@ import { getRepository } from "@/lib/db";
 export async function GET() {
   try {
     const repo = getRepository();
-    const matches = await repo.listMatches();
+    const [matches, ballsByMatch] = await Promise.all([
+      repo.listMatches(),
+      repo.getAllCurrentCycleBalls(),
+    ]);
 
-    const enriched = await Promise.all(
-      matches.map(async (match) => {
-        const balls = await repo.getCycleBalls(match.id, match.currentCycle);
-        const scorecard = computeScorecard(match, balls);
-        return {
-          ...match,
-          scorecard,
-        };
-      })
-    );
+    const enriched = matches.map((match) => {
+      const balls = ballsByMatch.get(match.id) ?? [];
+      const scorecard = computeScorecard(match, balls);
+      return {
+        ...match,
+        scorecard,
+      };
+    });
 
     return NextResponse.json({ matches: enriched }, { status: 200 });
   } catch (err) {

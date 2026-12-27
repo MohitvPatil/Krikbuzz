@@ -143,12 +143,16 @@ export function MatchCentre({
   const [simBusy, setSimBusy] = useState(false);
 
   useEffect(() => {
-    fetch("/api/matches")
-      .then((r) => (r.ok ? safeJson<{ matches?: MatchInfo[] }>(r) : null))
-      .then((data) => {
-        if (data?.matches) setAllMatches(data.matches);
-      })
-      .catch(() => {});
+    const hasEnrichedMatches =
+      initialMatches.length > 0 && initialMatches.every((m) => Boolean(m.scorecard));
+    if (!hasEnrichedMatches) {
+      fetch("/api/matches")
+        .then((r) => (r.ok ? safeJson<{ matches?: MatchInfo[] }>(r) : null))
+        .then((data) => {
+          if (data?.matches) setAllMatches(data.matches);
+        })
+        .catch(() => {});
+    }
 
     const savedToken = localStorage.getItem("krikbuzz:token");
     const savedUser = localStorage.getItem("krikbuzz:user");
@@ -181,10 +185,27 @@ export function MatchCentre({
           }
           // Warm offline cache for current page, CSS/JS static bundles, and scorecard API
           if ("caches" in window) {
-            const cache = await caches.open("krikbuzz-live-v3");
+            const cache = await caches.open("krikbuzz-live-v4");
+            const pageUrl = new URL(
+              window.location.pathname + window.location.search,
+              window.location.origin
+            ).toString();
+            const existingPage = await cache.match(pageUrl);
+            if (!existingPage) {
+              const htmlSnapshot = new Response(
+                `<!DOCTYPE html>\n${document.documentElement.outerHTML}`,
+                {
+                  status: 200,
+                  headers: { "Content-Type": "text/html; charset=utf-8" },
+                }
+              );
+              await cache.put(pageUrl, htmlSnapshot.clone()).catch(() => {});
+              if (window.location.pathname !== "/") {
+                await cache.put("/", htmlSnapshot).catch(() => {});
+              }
+            }
+
             const assetUrls = new Set<string>([
-              "/",
-              window.location.pathname,
               "/manifest.json",
               "/icon.svg",
               "/api/matches",

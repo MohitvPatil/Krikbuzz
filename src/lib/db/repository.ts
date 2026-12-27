@@ -46,6 +46,7 @@ export interface MatchRepository {
   ): Promise<BallEvent>;
   getBallsSince(matchId: string, sinceSeq: number): Promise<BallEvent[]>;
   getCycleBalls(matchId: string, cycleId: number): Promise<BallEvent[]>;
+  getAllCurrentCycleBalls(): Promise<Map<string, BallEvent[]>>;
   updateBallCommentary(ballId: string, commentary: string): Promise<void>;
 
   // Predictions & Leaderboard

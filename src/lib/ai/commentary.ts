@@ -68,8 +68,9 @@ export async function generateAndPublishCommentary(
 
   let commentary = fallbackCommentary(ball, scorecard);
 
+  // Only spend Gemini quota on key moments (wickets, boundaries, end of over);
+  // routine deliveries use fast deterministic commentary templates.
   const isKeyBall =
-    ball.matchId === "demo" ||
     ball.isWicket ||
     ball.runsBat >= 4 ||
     ball.ballInOver === 6;

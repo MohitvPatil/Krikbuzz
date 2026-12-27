@@ -138,12 +138,23 @@ export class MemoryRepository implements MatchRepository {
   }
 
   async advanceMatchCycle(matchId: string): Promise<MatchInfo> {
-    const match = getState().matches.get(matchId);
+    const state = getState();
+    const match = state.matches.get(matchId);
     if (!match) {
       throw new Error(`Match not found: ${matchId}`);
     }
     match.currentCycle += 1;
     match.status = "live";
+    const keepFromCycle = match.currentCycle - 1;
+    state.balls = state.balls.filter(
+      (b) => b.matchId !== matchId || b.cycleId >= keepFromCycle
+    );
+    state.predictions = state.predictions.filter(
+      (p) => p.matchId !== matchId || p.cycleId >= keepFromCycle
+    );
+    state.inningsSummaries = state.inningsSummaries.filter(
+      (s) => s.matchId !== matchId || s.cycleId >= keepFromCycle
+    );
     return { ...match };
   }
 
@@ -180,6 +191,27 @@ export class MemoryRepository implements MatchRepository {
       .balls.filter((b) => b.matchId === matchId && b.cycleId === cycleId)
       .sort((a, b) => a.seq - b.seq)
       .map((b) => ({ ...b }));
+  }
+
+  async getAllCurrentCycleBalls(): Promise<Map<string, BallEvent[]>> {
+    await this.ensureInitialized();
+    const state = getState();
+    const grouped = new Map<string, BallEvent[]>();
+    for (const match of state.matches.values()) {
+      grouped.set(match.id, []);
+    }
+    const sorted = state.balls
+      .filter((b) => {
+        const m = state.matches.get(b.matchId);
+        return m && b.cycleId === m.currentCycle;
+      })
+      .sort((a, b) => a.seq - b.seq);
+    for (const b of sorted) {
+      const list = grouped.get(b.matchId) ?? [];
+      list.push({ ...b });
+      grouped.set(b.matchId, list);
+    }
+    return grouped;
   }
 
   async updateBallCommentary(

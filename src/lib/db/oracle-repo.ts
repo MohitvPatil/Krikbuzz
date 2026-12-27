@@ -368,13 +368,37 @@ export class OracleRepository implements MatchRepository {
 
   async advanceMatchCycle(matchId: string): Promise<MatchInfo> {
     await withOracleConnection(async (conn) => {
-      await conn.execute(
+      const cycleRes = await conn.execute<{ cycle: number[] }>(
         `UPDATE matches
          SET current_cycle = current_cycle + 1, status = 'live'
-         WHERE id = :id`,
-        { id: matchId },
-        { autoCommit: true }
+         WHERE id = :id
+         RETURNING current_cycle INTO :cycle`,
+        {
+          id: matchId,
+          cycle: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
+        },
+        { autoCommit: false }
       );
+      const nextCycle = cycleRes.outBinds?.cycle?.[0];
+      if (nextCycle && nextCycle > 2) {
+        const keepFromCycle = nextCycle - 1;
+        await conn.execute(
+          `DELETE FROM balls WHERE match_id = :id AND cycle_id < :keepFromCycle`,
+          { id: matchId, keepFromCycle },
+          { autoCommit: false }
+        );
+        await conn.execute(
+          `DELETE FROM innings_summaries WHERE match_id = :id AND cycle_id < :keepFromCycle`,
+          { id: matchId, keepFromCycle },
+          { autoCommit: false }
+        );
+        await conn.execute(
+          `DELETE FROM predictions WHERE match_id = :id AND cycle_id < :keepFromCycle`,
+          { id: matchId, keepFromCycle },
+          { autoCommit: false }
+        );
+      }
+      await conn.commit();
     });
     const updated = await this.getMatchById(matchId);
     if (!updated) throw new Error(`Match not found: ${matchId}`);
@@ -464,7 +488,7 @@ export class OracleRepository implements MatchRepository {
       `SELECT id, match_id, seq, cycle_id, innings, over_num, ball_in_over,
               batsman, non_striker, bowler, runs_bat, extras_type, extras_runs,
               total_runs, is_legal, is_wicket, wicket_type, dismissed_player,
-              batting_team, bowling_team, commentary, created_at
+              batting_team, bowling_team, DBMS_LOB.SUBSTR(commentary, 4000, 1) AS commentary, created_at
        FROM balls
        WHERE match_id = :matchId AND seq > :sinceSeq
        ORDER BY seq ASC`,
@@ -478,13 +502,37 @@ export class OracleRepository implements MatchRepository {
       `SELECT id, match_id, seq, cycle_id, innings, over_num, ball_in_over,
               batsman, non_striker, bowler, runs_bat, extras_type, extras_runs,
               total_runs, is_legal, is_wicket, wicket_type, dismissed_player,
-              batting_team, bowling_team, commentary, created_at
+              batting_team, bowling_team, DBMS_LOB.SUBSTR(commentary, 4000, 1) AS commentary, created_at
        FROM balls
        WHERE match_id = :matchId AND cycle_id = :cycleId
        ORDER BY seq ASC`,
       { matchId, cycleId }
     );
     return rows.map(mapBallRow);
+  }
+
+  async getAllCurrentCycleBalls(): Promise<Map<string, BallEvent[]>> {
+    await this.ensureInitialized();
+    const rows = await queryRows<Record<string, unknown>>(
+      `SELECT b.id, b.match_id, b.seq, b.cycle_id, b.innings, b.over_num, b.ball_in_over,
+              b.batsman, b.non_striker, b.bowler, b.runs_bat, b.extras_type, b.extras_runs,
+              b.total_runs, b.is_legal, b.is_wicket, b.wicket_type, b.dismissed_player,
+              b.batting_team, b.bowling_team, DBMS_LOB.SUBSTR(b.commentary, 4000, 1) AS commentary, b.created_at
+       FROM balls b
+       JOIN matches m ON m.id = b.match_id AND m.current_cycle = b.cycle_id
+       ORDER BY b.match_id ASC, b.seq ASC`
+    );
+    const grouped = new Map<string, BallEvent[]>();
+    for (const row of rows) {
+      const ball = mapBallRow(row);
+      const list = grouped.get(ball.matchId);
+      if (list) {
+        list.push(ball);
+      } else {
+        grouped.set(ball.matchId, [ball]);
+      }
+    }
+    return grouped;
   }
 
   async updateBallCommentary(

@@ -55,15 +55,14 @@ export function tryAcquireGeminiSlot(
   );
 
   if (priority === "background") {
-    // Reserve generous RPM headroom for interactive Ask the Match & chat moderation
-    const reserved = rpmLimit >= 12 ? 8 : Math.max(1, Math.floor(rpmLimit / 2));
-    const bgCap = Math.max(1, rpmLimit - reserved);
+    // Reserve generous RPM & RPD headroom for interactive Ask the Match & chat moderation
+    const bgCap = rpmLimit <= 20 ? 2 : Math.max(2, Math.floor(rpmLimit * 0.25));
     if (timestamps.length >= bgCap) {
       globalForGemini.__krikbuzzGeminiTimestamps = timestamps;
       return false;
     }
 
-    const minBgIntervalMs = rpmLimit <= 20 ? 10_000 : 1000;
+    const minBgIntervalMs = rpmLimit <= 20 ? 30_000 : 2_000;
     const lastBgAt = globalForGemini.__krikbuzzGeminiLastBgAt ?? 0;
     if (now - lastBgAt < minBgIntervalMs) {
       globalForGemini.__krikbuzzGeminiTimestamps = timestamps;

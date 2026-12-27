@@ -26,9 +26,18 @@ export function startDemoSimulator(): void {
     try {
       const matches = await getRepository().listMatches();
       const liveMatches = matches.filter((m) => m.status === "live");
-      await Promise.all(liveMatches.map((m) => deliverBall(m.id)));
+      for (const m of liveMatches) {
+        await deliverBall(m.id);
+      }
     } catch (err) {
-      console.error("[Live Match Feed] Tick error:", err);
+      const code = (err as { code?: string } | null)?.code;
+      if (code === "NJS-530") {
+        console.warn(
+          "[Live Match Feed] Network/DNS unavailable (NJS-530); skipping tick until connection returns."
+        );
+      } else {
+        console.error("[Live Match Feed] Tick error:", err);
+      }
     } finally {
       globalForSim.__krikbuzzDemoRunning = false;
     }

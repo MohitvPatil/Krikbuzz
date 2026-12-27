@@ -185,6 +185,7 @@ export function useMatchLive(
 
   const pollOnceHttp = useCallback(async () => {
     if (unmountedRef.current || typeof window === "undefined") return;
+    if (document.visibilityState === "hidden") return;
     if (!navigator.onLine) {
       stopHttpPolling();
       setConnectionState("offline");
@@ -195,10 +196,12 @@ export function useMatchLive(
     httpPollCountRef.current += 1;
 
     try {
-      await fetch("/api/live/tick", {
-        method: "POST",
-        cache: "no-store",
-      }).catch(() => null);
+      if (matchRef.current?.status === "live") {
+        await fetch("/api/live/tick", {
+          method: "POST",
+          cache: "no-store",
+        }).catch(() => null);
+      }
 
       const since = Math.max(0, lastSeqRef.current - 5);
       const ballsRes = await fetch(
@@ -251,7 +254,7 @@ export function useMatchLive(
         }
       }
 
-      if (httpPollCountRef.current % 2 === 0) {
+      if (httpPollCountRef.current % 4 === 0) {
         const [matchRes, lbRes] = await Promise.all([
           fetch(`/api/matches/${encodeURIComponent(matchId)}`, {
             cache: "no-store",
@@ -306,9 +309,10 @@ export function useMatchLive(
     setConnectionState("live");
     setIsOfflineCache(false);
     void pollOnceHttp();
+    const intervalMs = matchRef.current?.status === "live" ? 2500 : 15_000;
     httpPollTimerRef.current = setInterval(() => {
       void pollOnceHttp();
-    }, 2500);
+    }, intervalMs);
   }, [pollOnceHttp]);
 
   const connectSocket = useCallback(() => {
@@ -453,12 +457,31 @@ export function useMatchLive(
 
   useEffect(() => {
     unmountedRef.current = false;
-    void loadInitialState().then((onlineOk) => {
-      if (onlineOk && !unmountedRef.current) {
-        connectSocket();
-      }
-    });
+    if (initialMatch && typeof navigator !== "undefined" && navigator.onLine) {
+      persistSnapshot(
+        initialMatch,
+        initialMatch.scorecard ?? null,
+        initialBalls,
+        initialExtras?.summaries ?? []
+      );
+      connectSocket();
+    } else {
+      void loadInitialState().then((onlineOk) => {
+        if (onlineOk && !unmountedRef.current) {
+          connectSocket();
+        }
+      });
+    }
 
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        httpPollTimerRef.current &&
+        !unmountedRef.current
+      ) {
+        void pollOnceHttp();
+      }
+    };
     const handleOnline = () => {
       stopHttpPolling();
       setIsOfflineCache(false);
@@ -471,18 +494,21 @@ export function useMatchLive(
       setIsOfflineCache(true);
     };
 
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
     return () => {
       unmountedRef.current = true;
       stopHttpPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, [connectSocket, loadInitialState, stopHttpPolling]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectSocket, loadInitialState, stopHttpPolling, pollOnceHttp]);
 
   // Keep scorecard derived from active cycle balls (e.g., after WS reconnect replay)
   useEffect(() => {
