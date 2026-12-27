@@ -90,7 +90,12 @@ function mapMatchRow(row: Record<string, unknown>): MatchInfo {
 export class OracleRepository implements MatchRepository {
   async ensureInitialized(): Promise<void> {
     if (!globalForInit.__krikbuzzOracleInitPromise) {
-      globalForInit.__krikbuzzOracleInitPromise = this.initSchemaAndSeed();
+      globalForInit.__krikbuzzOracleInitPromise = this.initSchemaAndSeed().catch(
+        (err) => {
+          globalForInit.__krikbuzzOracleInitPromise = undefined;
+          throw err;
+        }
+      );
     }
     return globalForInit.__krikbuzzOracleInitPromise;
   }
@@ -103,13 +108,13 @@ export class OracleRepository implements MatchRepository {
 
       // Fast path for warm/serverless boots when schema & default seeds already exist
       try {
-        const [matchIdsRes, adminRes] = await Promise.all([
-          conn.execute<{ ID: string }>(`SELECT id FROM matches`),
-          conn.execute<{ ID: string }>(
-            `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
-            { email: adminEmail }
-          ),
-        ]);
+        const matchIdsRes = await conn.execute<{ ID: string }>(
+          `SELECT id FROM matches`
+        );
+        const adminRes = await conn.execute<{ ID: string }>(
+          `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
+          { email: adminEmail }
+        );
         const existingIds = new Set(
           (matchIdsRes.rows || []).map((r) => String(r.ID))
         );

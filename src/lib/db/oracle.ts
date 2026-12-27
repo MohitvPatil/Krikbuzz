@@ -62,8 +62,10 @@ function buildPoolConfig(): oracledb.PoolAttributes {
 }
 
 async function resetOraclePool(pool?: oracledb.Pool): Promise<void> {
-  globalForOracle.__krikbuzzOraclePool = undefined;
-  globalForOracle.__krikbuzzOraclePoolPromise = undefined;
+  if (!pool || globalForOracle.__krikbuzzOraclePool === pool) {
+    globalForOracle.__krikbuzzOraclePool = undefined;
+    globalForOracle.__krikbuzzOraclePoolPromise = undefined;
+  }
   if (pool) {
     await pool.close(0).catch(() => {});
   }
@@ -94,7 +96,9 @@ const TRANSIENT_CODES = new Set([
   "NJS-064",
   "NJS-065",
   "NJS-500",
+  "NJS-501",
   "NJS-503",
+  "NJS-506",
   "NJS-521",
   "DPI-1010",
   "DPI-1080",
