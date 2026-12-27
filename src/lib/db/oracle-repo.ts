@@ -97,6 +97,35 @@ export class OracleRepository implements MatchRepository {
 
   private async initSchemaAndSeed(): Promise<void> {
     await withOracleConnection(async (conn) => {
+      const adminEmail = (
+        process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
+      ).toLowerCase();
+
+      // Fast path for warm/serverless boots when schema & default seeds already exist
+      try {
+        const [matchIdsRes, adminRes] = await Promise.all([
+          conn.execute<{ ID: string }>(`SELECT id FROM matches`),
+          conn.execute<{ ID: string }>(
+            `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
+            { email: adminEmail }
+          ),
+        ]);
+        const existingIds = new Set(
+          (matchIdsRes.rows || []).map((r) => String(r.ID))
+        );
+        const allMatchesPresent = DEFAULT_MATCHES.every((m) =>
+          existingIds.has(m.id)
+        );
+        if (allMatchesPresent && (adminRes.rows?.length ?? 0) > 0) {
+          return;
+        }
+      } catch (err: unknown) {
+        const oraErr = err as { errorNum?: number };
+        if (oraErr.errorNum !== 942) {
+          // Non-missing-table error on fast check -> fall through to full check
+        }
+      }
+
       const existingTablesRes = await conn.execute<{ TABLE_NAME: string }>(
         `SELECT table_name FROM user_tables`
       );
@@ -204,9 +233,6 @@ export class OracleRepository implements MatchRepository {
         );
       }
 
-      const adminEmail = (
-        process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
-      ).toLowerCase();
       const adminCheck = await conn.execute<{ ID: string }>(
         `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
         { email: adminEmail }

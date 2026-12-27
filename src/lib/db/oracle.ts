@@ -32,19 +32,20 @@ function buildPoolConfig(): oracledb.PoolAttributes {
     );
   }
 
+  const isServerless = Boolean(process.env.VERCEL);
   const config: oracledb.PoolAttributes = {
     user,
     password,
     connectString,
     poolMin: Number(process.env.ORACLE_POOL_MIN || 0),
-    poolMax: Number(process.env.ORACLE_POOL_MAX || 8),
+    poolMax: Number(process.env.ORACLE_POOL_MAX || (isServerless ? 4 : 8)),
     poolIncrement: 1,
-    poolTimeout: 30,
-    poolPingInterval: 10,
+    poolTimeout: isServerless ? 15 : 30,
+    poolPingInterval: isServerless ? 0 : 10,
     poolPingTimeout: 3000,
-    queueTimeout: 15000,
-    connectTimeout: 10,
-    transportConnectTimeout: 8,
+    queueTimeout: Number(process.env.ORACLE_QUEUE_TIMEOUT || 25000),
+    connectTimeout: 15,
+    transportConnectTimeout: 12,
   };
 
   const walletDir = process.env.ORACLE_WALLET_DIR?.trim();
@@ -87,25 +88,58 @@ export async function getOraclePool(): Promise<oracledb.Pool> {
   return globalForOracle.__krikbuzzOraclePoolPromise;
 }
 
+const TRANSIENT_CODES = new Set([
+  "NJS-003",
+  "NJS-040",
+  "NJS-064",
+  "NJS-065",
+  "NJS-500",
+  "NJS-503",
+  "NJS-521",
+  "DPI-1010",
+  "DPI-1080",
+]);
+
+function isTransientOracleError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: string; errorNum?: number; isRecoverable?: boolean };
+  if (e.isRecoverable === true) return true;
+  if (e.code && TRANSIENT_CODES.has(e.code)) return true;
+  return (
+    e.errorNum === 3113 ||
+    e.errorNum === 3114 ||
+    e.errorNum === 3135 ||
+    e.errorNum === 12541 ||
+    e.errorNum === 12570
+  );
+}
+
 export async function withOracleConnection<T>(
   fn: (conn: oracledb.Connection) => Promise<T>
 ): Promise<T> {
-  const pool = await getOraclePool();
-  let conn: oracledb.Connection;
-  try {
-    conn = await pool.getConnection();
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code === "NJS-040" || code === "NJS-064" || code === "NJS-065") {
-      void resetOraclePool(pool);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pool = await getOraclePool();
+    let conn: oracledb.Connection | null = null;
+    try {
+      conn = await pool.getConnection();
+      return await fn(conn);
+    } catch (err: unknown) {
+      lastError = err;
+      if (attempt === 0 && isTransientOracleError(err)) {
+        await conn?.close().catch(() => {});
+        conn = null;
+        await resetOraclePool(pool);
+        continue;
+      }
+      throw err;
+    } finally {
+      if (conn) {
+        await conn.close().catch(() => {});
+      }
     }
-    throw err;
   }
-  try {
-    return await fn(conn);
-  } finally {
-    await conn.close().catch(() => {});
-  }
+  throw lastError;
 }
 
 export async function queryRows<T = Record<string, unknown>>(

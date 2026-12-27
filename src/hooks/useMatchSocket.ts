@@ -61,8 +61,12 @@ export function useMatchLive(
   );
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const httpPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const httpPollCountRef = useRef(0);
   const unmountedRef = useRef(false);
   const wsFailCountRef = useRef(0);
+  const matchRef = useRef<MatchInfo | null>(initialMatch);
+  matchRef.current = match;
   const onLiveWicketRef = useRef(initialExtras?.onLiveWicket);
   onLiveWicketRef.current = initialExtras?.onLiveWicket;
 
@@ -172,6 +176,141 @@ export function useMatchLive(
     }
   }, [cacheKey, matchId, persistSnapshot]);
 
+  const stopHttpPolling = useCallback(() => {
+    if (httpPollTimerRef.current) {
+      clearInterval(httpPollTimerRef.current);
+      httpPollTimerRef.current = null;
+    }
+  }, []);
+
+  const pollOnceHttp = useCallback(async () => {
+    if (unmountedRef.current || typeof window === "undefined") return;
+    if (!navigator.onLine) {
+      stopHttpPolling();
+      setConnectionState("offline");
+      setIsOfflineCache(true);
+      return;
+    }
+
+    httpPollCountRef.current += 1;
+
+    try {
+      await fetch("/api/live/tick", {
+        method: "POST",
+        cache: "no-store",
+      }).catch(() => null);
+
+      const since = Math.max(0, lastSeqRef.current - 5);
+      const ballsRes = await fetch(
+        `/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`,
+        { cache: "no-store" }
+      );
+      if (!ballsRes.ok) {
+        throw new Error(`HTTP poll failed (${ballsRes.status})`);
+      }
+
+      const data = await safeJson<{ balls?: BallEvent[] }>(ballsRes);
+      const incomingBalls = data?.balls ?? [];
+
+      if (incomingBalls.length > 0) {
+        const prevSeq = lastSeqRef.current;
+        const maxSeq = incomingBalls.reduce(
+          (acc, b) => Math.max(acc, b.seq),
+          prevSeq
+        );
+        lastSeqRef.current = maxSeq;
+
+        setBalls((prev) => {
+          const latestIncomingCycle =
+            incomingBalls[incomingBalls.length - 1].cycleId;
+          const base =
+            prev.length > 0 && prev[0].cycleId !== latestIncomingCycle
+              ? []
+              : prev;
+          const bySeq = new Map<number, BallEvent>();
+          for (const b of base) bySeq.set(b.seq, b);
+          for (const b of incomingBalls) bySeq.set(b.seq, b);
+          return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+        });
+
+        const freshWicket = incomingBalls.find((b) => {
+          const ageMs = Date.now() - new Date(b.createdAt).getTime();
+          return (
+            b.seq > prevSeq &&
+            b.isWicket &&
+            Number.isFinite(ageMs) &&
+            ageMs < 30_000
+          );
+        });
+        if (freshWicket) {
+          const currentMatch = matchRef.current;
+          const computed = currentMatch
+            ? computeScorecard(currentMatch, incomingBalls)
+            : undefined;
+          onLiveWicketRef.current?.(freshWicket, computed);
+        }
+      }
+
+      if (httpPollCountRef.current % 2 === 0) {
+        const [matchRes, lbRes] = await Promise.all([
+          fetch(`/api/matches/${encodeURIComponent(matchId)}`, {
+            cache: "no-store",
+          }),
+          fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, {
+            cache: "no-store",
+          }),
+        ]);
+        if (matchRes.ok) {
+          const matchData = await safeJson<{
+            match?: MatchInfo;
+            balls?: BallEvent[];
+            summaries?: InningsSummary[];
+            chat?: ChatMessage[];
+          }>(matchRes);
+          if (matchData?.match) {
+            setMatch(matchData.match);
+            if (matchData.match.scorecard) {
+              setScorecard(matchData.match.scorecard);
+            }
+          }
+          if (matchData?.balls) {
+            setBalls(matchData.balls);
+            if (matchData.balls.length > 0) {
+              lastSeqRef.current =
+                matchData.balls[matchData.balls.length - 1].seq;
+            }
+          }
+          if (matchData?.summaries) setSummaries(matchData.summaries);
+          if (matchData?.chat) setChat(matchData.chat);
+        }
+        if (lbRes.ok) {
+          const lbData = await safeJson<{ leaderboard?: LeaderboardEntry[] }>(
+            lbRes
+          );
+          if (lbData?.leaderboard) setLeaderboard(lbData.leaderboard);
+        }
+      }
+
+      setConnectionState("live");
+      setIsOfflineCache(false);
+    } catch {
+      if (unmountedRef.current) return;
+      stopHttpPolling();
+      setConnectionState("offline");
+      setIsOfflineCache(true);
+    }
+  }, [matchId, stopHttpPolling]);
+
+  const startHttpPolling = useCallback(() => {
+    if (httpPollTimerRef.current || unmountedRef.current) return;
+    setConnectionState("live");
+    setIsOfflineCache(false);
+    void pollOnceHttp();
+    httpPollTimerRef.current = setInterval(() => {
+      void pollOnceHttp();
+    }, 2500);
+  }, [pollOnceHttp]);
+
   const connectSocket = useCallback(() => {
     if (unmountedRef.current || typeof window === "undefined") return;
     if (!navigator.onLine) {
@@ -269,21 +408,48 @@ export function useMatchLive(
     ws.onclose = () => {
       if (unmountedRef.current) return;
       wsFailCountRef.current += 1;
-      if (!navigator.onLine || wsFailCountRef.current >= 2) {
+      if (!navigator.onLine) {
         setConnectionState("offline");
         setIsOfflineCache(true);
-      } else {
-        setConnectionState("reconnecting");
+        return;
       }
+
+      if (wsFailCountRef.current >= 2) {
+        // Check whether HTTP API is online (e.g. serverless Vercel without /ws)
+        void fetch("/api/health", { cache: "no-store" })
+          .then((res) => {
+            if (unmountedRef.current) return;
+            if (res.ok) {
+              startHttpPolling();
+            } else {
+              setConnectionState("offline");
+              setIsOfflineCache(true);
+              reconnectTimerRef.current = setTimeout(() => {
+                connectSocket();
+              }, 4000);
+            }
+          })
+          .catch(() => {
+            if (unmountedRef.current) return;
+            setConnectionState("offline");
+            setIsOfflineCache(true);
+            reconnectTimerRef.current = setTimeout(() => {
+              connectSocket();
+            }, 4000);
+          });
+        return;
+      }
+
+      setConnectionState("reconnecting");
       reconnectTimerRef.current = setTimeout(() => {
         connectSocket();
-      }, wsFailCountRef.current >= 2 ? 4000 : 1500);
+      }, 1500);
     };
 
     ws.onerror = () => {
       ws.close();
     };
-  }, [matchId]);
+  }, [matchId, startHttpPolling]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -294,11 +460,13 @@ export function useMatchLive(
     });
 
     const handleOnline = () => {
+      stopHttpPolling();
       setIsOfflineCache(false);
       setConnectionState("reconnecting");
       void loadInitialState().then(() => connectSocket());
     };
     const handleOffline = () => {
+      stopHttpPolling();
       setConnectionState("offline");
       setIsOfflineCache(true);
     };
@@ -308,12 +476,13 @@ export function useMatchLive(
 
     return () => {
       unmountedRef.current = true;
+      stopHttpPolling();
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, [connectSocket, loadInitialState]);
+  }, [connectSocket, loadInitialState, stopHttpPolling]);
 
   // Keep scorecard derived from active cycle balls (e.g., after WS reconnect replay)
   useEffect(() => {
@@ -362,6 +531,8 @@ export function useMatchLive(
     error,
     refreshLeaderboard,
     retry: () => {
+      wsFailCountRef.current = 0;
+      stopHttpPolling();
       setConnectionState("loading");
       void loadInitialState().then((ok) => {
         if (ok) connectSocket();

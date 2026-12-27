@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Cache match & scorecard API responses (network-first with offline cache fallback)
-  if (url.pathname.startsWith("/api/matches")) {
+  if (url.pathname.startsWith("/api/matches") && !url.searchParams.has("since")) {
     event.respondWith(
       fetch(request)
         .then((response) => {

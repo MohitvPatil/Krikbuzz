@@ -66,7 +66,6 @@ describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
         PORT: String(TEST_PORT),
         HOST: "127.0.0.1",
         DB_MODE: "memory",
-        REDIS_URL: "",
         GEMINI_API_KEY: "",
         ENABLE_DEMO_SIMULATOR: "false",
       },

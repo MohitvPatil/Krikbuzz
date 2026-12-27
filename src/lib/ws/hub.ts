@@ -8,7 +8,6 @@ import type {
   MatchScorecard,
 } from "@/lib/cricket/types";
 import { getRepository } from "@/lib/db";
-import { getMatchPubSub } from "./pubsub";
 
 export type WsOutboundEvent =
   | {
@@ -61,26 +60,12 @@ const globalForHub = globalThis as unknown as {
 
 export class WsHub {
   private clientsByMatch = new Map<string, Set<ClientSession>>();
-  private unsubscribeBus: (() => void) | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private started = false;
 
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
-
-    const pubsub = getMatchPubSub();
-    await pubsub.init();
-
-    this.unsubscribeBus = pubsub.subscribe((matchId, payload) => {
-      let event: WsOutboundEvent;
-      try {
-        event = JSON.parse(payload) as WsOutboundEvent;
-      } catch {
-        return;
-      }
-      this.dispatchLocal(matchId, event);
-    });
 
     this.heartbeatTimer = setInterval(() => {
       for (const set of this.clientsByMatch.values()) {
@@ -96,7 +81,7 @@ export class WsHub {
 
   async publishEvent(matchId: string, event: WsOutboundEvent): Promise<void> {
     await this.start();
-    await getMatchPubSub().publish(matchId, event);
+    this.dispatchLocal(matchId, event);
   }
 
   private dispatchLocal(matchId: string, event: WsOutboundEvent): void {
@@ -227,17 +212,12 @@ export class WsHub {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
-    if (this.unsubscribeBus) {
-      this.unsubscribeBus();
-      this.unsubscribeBus = null;
-    }
     for (const set of this.clientsByMatch.values()) {
       for (const client of set) {
         client.ws.close(1001, "Server shutting down");
       }
     }
     this.clientsByMatch.clear();
-    await getMatchPubSub().close();
     this.started = false;
   }
 }

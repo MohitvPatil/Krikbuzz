@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db";
@@ -48,6 +48,7 @@ export async function POST(
     const data = parsed.data || {};
     const count = data.count ?? 1;
     const delivered = [];
+    const backgroundTasks: Array<Promise<unknown>> = [];
     let latestScorecard = null;
 
     for (let i = 0; i < count; i++) {
@@ -60,6 +61,17 @@ export async function POST(
       });
       delivered.push(result.ball);
       latestScorecard = result.scorecard;
+      backgroundTasks.push(...result.backgroundTasks);
+    }
+
+    if (backgroundTasks.length > 0) {
+      try {
+        after(async () => {
+          await Promise.allSettled(backgroundTasks);
+        });
+      } catch {
+        void Promise.allSettled(backgroundTasks);
+      }
     }
 
     return NextResponse.json(

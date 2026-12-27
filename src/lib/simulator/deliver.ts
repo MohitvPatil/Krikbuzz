@@ -213,7 +213,11 @@ function deriveNextParticipants(
 export async function deliverBall(
   matchId: string,
   input?: SimulateBallInput
-): Promise<{ ball: BallEvent; scorecard: MatchScorecard }> {
+): Promise<{
+  ball: BallEvent;
+  scorecard: MatchScorecard;
+  backgroundTasks: Array<Promise<unknown>>;
+}> {
   const repo = getRepository();
   const hub = getWsHub();
 
@@ -321,23 +325,28 @@ export async function deliverBall(
   }
 
   const hooks = getPostBallHooks();
+  const backgroundTasks: Array<Promise<unknown>> = [];
+
   if (hooks.onCommentary) {
-    void hooks.onCommentary(ball, updatedScorecard).catch((err) => {
+    const task = hooks.onCommentary(ball, updatedScorecard).catch((err) => {
       console.warn("Async commentary hook error:", err);
     });
+    backgroundTasks.push(task);
   }
   if (activeInn?.completed && hooks.onInningsComplete) {
-    void hooks
+    const task = hooks
       .onInningsComplete(match, ball.innings, updatedScorecard, updatedBalls)
       .catch((err) => {
         console.warn("Async innings summary hook error:", err);
       });
+    backgroundTasks.push(task);
   }
   if (ball.isWicket && hooks.onWicket) {
-    void hooks.onWicket(match, ball, updatedScorecard).catch((err) => {
+    const task = hooks.onWicket(match, ball, updatedScorecard).catch((err) => {
       console.warn("Async wicket push hook error:", err);
     });
+    backgroundTasks.push(task);
   }
 
-  return { ball, scorecard: updatedScorecard };
+  return { ball, scorecard: updatedScorecard, backgroundTasks };
 }
