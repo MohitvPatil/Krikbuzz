@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import type { AuthUser, ChatMessage } from "@/lib/cricket/types";
 import { safeJson } from "@/lib/safe-json";
@@ -13,7 +13,7 @@ interface ChatPanelProps {
   onRequireAuth: () => void;
 }
 
-export function ChatPanel({
+export const ChatPanel = memo(function ChatPanel({
   matchId,
   messages,
   token,
@@ -137,4 +137,4 @@ export function ChatPanel({
       </form>
     </section>
   );
-}
+});

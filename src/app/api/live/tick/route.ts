@@ -49,7 +49,7 @@ async function runThrottledTick(
       }
     }
 
-    const res = await deliverBall(m.id);
+    const res = await deliverBall(m.id, undefined, m);
     deliveredCount += 1;
     bgTasks.push(...res.backgroundTasks);
   }

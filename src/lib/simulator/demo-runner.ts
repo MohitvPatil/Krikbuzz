@@ -27,7 +27,7 @@ export function startDemoSimulator(): void {
       const matches = await getRepository().listMatches();
       const liveMatches = matches.filter((m) => m.status === "live");
       for (const m of liveMatches) {
-        await deliverBall(m.id);
+        await deliverBall(m.id, undefined, m);
       }
     } catch (err) {
       const code = (err as { code?: string } | null)?.code;

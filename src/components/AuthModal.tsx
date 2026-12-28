@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type { AuthUser } from "@/lib/cricket/types";
 import { safeJson } from "@/lib/safe-json";
@@ -11,7 +11,7 @@ interface AuthModalProps {
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
 
-export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
+export const AuthModal = memo(function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -202,4 +202,4 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
       </div>
     </div>
   );
-}
+});

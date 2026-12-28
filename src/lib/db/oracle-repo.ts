@@ -624,31 +624,38 @@ export class OracleRepository implements MatchRepository {
     over: number,
     actualRuns: number
   ): Promise<number> {
+    const pts0 = calculatePredictionPoints("0-5", actualRuns);
+    const pts1 = calculatePredictionPoints("6-10", actualRuns);
+    const pts2 = calculatePredictionPoints("11+", actualRuns);
+
     return withOracleConnection(async (conn) => {
-      const pending = await conn.execute<Record<string, unknown>>(
-        `SELECT id, bucket
-         FROM predictions
-         WHERE match_id = :matchId AND cycle_id = :cycleId
-           AND innings = :innings AND over_num = :overNum AND status = 'pending'`,
-        { matchId, cycleId, innings, overNum: over },
-        { outFormat: oracledb.OUT_FORMAT_OBJECT }
+      const res = await conn.execute(
+        `UPDATE predictions
+         SET status = 'scored',
+             actual_runs = :actualRuns,
+             points_awarded = CASE bucket
+               WHEN '0-5' THEN :pts0
+               WHEN '6-10' THEN :pts1
+               ELSE :pts2
+             END
+         WHERE match_id = :matchId
+           AND cycle_id = :cycleId
+           AND innings = :innings
+           AND over_num = :overNum
+           AND status = 'pending'`,
+        {
+          actualRuns,
+          pts0,
+          pts1,
+          pts2,
+          matchId,
+          cycleId,
+          innings,
+          overNum: over,
+        },
+        { autoCommit: true }
       );
-      const rows = pending.rows ?? [];
-      for (const row of rows) {
-        const pts = calculatePredictionPoints(
-          String(row.BUCKET) as PredictionBucket,
-          actualRuns
-        );
-        await conn.execute(
-          `UPDATE predictions
-           SET status = 'scored', actual_runs = :actualRuns, points_awarded = :pts
-           WHERE id = :id`,
-          { actualRuns, pts, id: String(row.ID) },
-          { autoCommit: false }
-        );
-      }
-      await conn.commit();
-      return rows.length;
+      return res.rowsAffected ?? 0;
     });
   }
 

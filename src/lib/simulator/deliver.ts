@@ -212,7 +212,8 @@ function deriveNextParticipants(
 
 export async function deliverBall(
   matchId: string,
-  input?: SimulateBallInput
+  input?: SimulateBallInput,
+  preloadedMatch?: MatchInfo
 ): Promise<{
   ball: BallEvent;
   scorecard: MatchScorecard;
@@ -221,7 +222,7 @@ export async function deliverBall(
   const repo = getRepository();
   const hub = getWsHub();
 
-  let match = await repo.getMatchById(matchId);
+  let match = preloadedMatch ?? (await repo.getMatchById(matchId));
   if (!match) {
     throw new Error(`Match not found: ${matchId}`);
   }

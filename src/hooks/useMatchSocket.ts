@@ -513,22 +513,26 @@ export function useMatchLive(
   // Keep scorecard derived from active cycle balls (e.g., after WS reconnect replay)
   useEffect(() => {
     if (!match || balls.length === 0) return;
+    const latestBall = balls[balls.length - 1];
     setScorecard((prev) => {
-      const computed = computeScorecard(match, balls);
       if (
         prev &&
-        prev.cycleId === computed.cycleId &&
-        prev.lastBallSeq === computed.lastBallSeq
+        prev.cycleId === match.currentCycle &&
+        prev.lastBallSeq === latestBall.seq
       ) {
         return prev;
       }
-      return computed;
+      return computeScorecard(match, balls);
     });
   }, [balls, match]);
 
-  // Keep offline snapshot fresh whenever scorecard updates
+  // Keep offline snapshot fresh (debounced so rapid state updates only serialize once)
   useEffect(() => {
-    persistSnapshot(match, scorecard, balls, summaries);
+    if (!match) return;
+    const timer = setTimeout(() => {
+      persistSnapshot(match, scorecard, balls, summaries);
+    }, 400);
+    return () => clearTimeout(timer);
   }, [balls, match, persistSnapshot, scorecard, summaries]);
 
   const refreshLeaderboard = useCallback(async () => {

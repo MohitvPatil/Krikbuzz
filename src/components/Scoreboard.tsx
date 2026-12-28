@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { getBallBadge } from "@/lib/cricket/ball-badge";
 import { computeInningsExtrasAndFoW } from "@/lib/cricket/engine";
 import { getTeamLineup } from "@/lib/cricket/teams";
@@ -17,37 +17,51 @@ interface ScoreboardProps {
   balls: BallEvent[];
 }
 
-export function Scoreboard({ match, scorecard, balls }: ScoreboardProps) {
+export const Scoreboard = memo(function Scoreboard({
+  match,
+  scorecard,
+  balls,
+}: ScoreboardProps) {
   const activeInn =
     scorecard?.innings.find((i) => i.innings === scorecard.currentInnings) ||
     scorecard?.innings[scorecard.innings.length - 1];
 
-  const creaseBatters = activeInn
-    ? activeInn.batting
-        .filter(
-          (b) =>
-            b.name === scorecard?.currentStriker ||
-            b.name === scorecard?.currentNonStriker
-        )
-        .slice(0, 2)
-    : [];
-  const bowlerStats = activeInn?.bowling.find(
-    (b) => b.name === scorecard?.currentBowler
-  );
-
-  const activeInnBalls = activeInn
-    ? balls
-        .filter((b) => b.innings === activeInn.innings)
-        .sort((a, b) => a.seq - b.seq)
-    : [];
-  const latestOverNum =
-    activeInnBalls.length > 0
-      ? activeInnBalls[activeInnBalls.length - 1].over
-      : null;
-  const currentOverBalls =
-    latestOverNum !== null
-      ? activeInnBalls.filter((b) => b.over === latestOverNum)
+  const { creaseBatters, bowlerStats, currentOverBalls } = useMemo(() => {
+    const batters = activeInn
+      ? activeInn.batting
+          .filter(
+            (b) =>
+              b.name === scorecard?.currentStriker ||
+              b.name === scorecard?.currentNonStriker
+          )
+          .slice(0, 2)
       : [];
+    const bowler = activeInn?.bowling.find(
+      (b) => b.name === scorecard?.currentBowler
+    );
+    const innBalls = activeInn
+      ? balls
+          .filter((b) => b.innings === activeInn.innings)
+          .sort((a, b) => a.seq - b.seq)
+      : [];
+    const latestOverNum =
+      innBalls.length > 0 ? innBalls[innBalls.length - 1].over : null;
+    const overBalls =
+      latestOverNum !== null
+        ? innBalls.filter((b) => b.over === latestOverNum)
+        : [];
+    return {
+      creaseBatters: batters,
+      bowlerStats: bowler,
+      currentOverBalls: overBalls,
+    };
+  }, [
+    activeInn,
+    balls,
+    scorecard?.currentBowler,
+    scorecard?.currentNonStriker,
+    scorecard?.currentStriker,
+  ]);
 
   return (
     <section
@@ -264,9 +278,9 @@ export function Scoreboard({ match, scorecard, balls }: ScoreboardProps) {
       </div>
     </section>
   );
-}
+});
 
-export function FullScorecard({
+export const FullScorecard = memo(function FullScorecard({
   match,
   scorecard,
   balls = [],
@@ -581,9 +595,9 @@ export function FullScorecard({
       </div>
     </section>
   );
-}
+});
 
-export function MatchSnapshotCard({
+export const MatchSnapshotCard = memo(function MatchSnapshotCard({
   scorecard,
   balls,
 }: {
@@ -594,21 +608,31 @@ export function MatchSnapshotCard({
     scorecard?.innings.find((i) => i.innings === scorecard.currentInnings) ||
     scorecard?.innings[scorecard.innings.length - 1];
 
-  const innBalls = activeInn
-    ? balls.filter((b) => b.innings === activeInn.innings)
-    : [];
-  const { fours, sixes } = computeInningsExtrasAndFoW(innBalls);
-
-  const topBatters = activeInn
-    ? [...activeInn.batting]
-        .sort((a, b) => b.runs - a.runs || a.balls - b.balls)
-        .slice(0, 3)
-    : [];
-  const topBowlers = activeInn
-    ? [...activeInn.bowling]
-        .sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)
-        .slice(0, 3)
-    : [];
+  const { innBalls, fours, sixes, topBatters, topBowlers } = useMemo(() => {
+    const filtered = activeInn
+      ? balls.filter((b) => b.innings === activeInn.innings)
+      : [];
+    const extras = computeInningsExtrasAndFoW(filtered);
+    const batters = activeInn
+      ? [...activeInn.batting]
+          .sort((a, b) => b.runs - a.runs || a.balls - b.balls)
+          .slice(0, 3)
+      : [];
+    const bowlers = activeInn
+      ? [...activeInn.bowling]
+          .sort(
+            (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
+          )
+          .slice(0, 3)
+      : [];
+    return {
+      innBalls: filtered,
+      fours: extras.fours,
+      sixes: extras.sixes,
+      topBatters: batters,
+      topBowlers: bowlers,
+    };
+  }, [activeInn, balls]);
 
   return (
     <section
@@ -687,9 +711,9 @@ export function MatchSnapshotCard({
       )}
     </section>
   );
-}
+});
 
-export function InningsSummaryCard({
+export const InningsSummaryCard = memo(function InningsSummaryCard({
   summaries,
 }: {
   summaries: InningsSummary[];
@@ -726,4 +750,4 @@ export function InningsSummaryCard({
       )}
     </section>
   );
-}
+});

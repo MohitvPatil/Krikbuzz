@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Send } from "lucide-react";
 import { safeJson } from "@/lib/safe-json";
 
@@ -25,7 +25,7 @@ const SUGGESTIONS = [
   "What is the current run rate?",
 ];
 
-export function AskMatch({ matchId }: AskMatchProps) {
+export const AskMatch = memo(function AskMatch({ matchId }: AskMatchProps) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -202,4 +202,4 @@ export function AskMatch({ matchId }: AskMatchProps) {
       </div>
     </section>
   );
-}
+});

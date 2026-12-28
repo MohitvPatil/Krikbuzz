@@ -256,6 +256,32 @@ export function isPredictiveOrExternalQuestion(question: string): boolean {
   return PREDICTIVE_OR_EXTERNAL_PATTERNS.some((re) => re.test(question));
 }
 
+const AMBIGUOUS_SURNAMES = new Set([
+  "head",
+  "root",
+  "wood",
+  "salt",
+  "king",
+  "hope",
+  "marsh",
+  "wade",
+  "chase",
+  "green",
+  "smith",
+  "khan",
+  "deep",
+]);
+
+function matchesPlayerQuery(q: string, fullName: string): boolean {
+  const full = fullName.toLowerCase();
+  if (q.includes(full)) return true;
+  const parts = full.split(/\s+/);
+  const last = parts[parts.length - 1];
+  if (!last || last.length < 4 || AMBIGUOUS_SURNAMES.has(last)) return false;
+  const escaped = last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b${escaped}\\b`, "i").test(q);
+}
+
 /**
  * Deterministic internal query solver: answers common match statistics questions
  * directly from computed match facts in 0 AI tokens. Returns null only for complex
@@ -428,23 +454,17 @@ export function solveMatchQuestionLocally(
       : "The venue is not listed for this match.";
   }
 
-  // Player-specific stats lookup (full name or surname)
+  // Player-specific stats lookup (full name or unambiguous surname)
   for (const inn of facts.innings) {
     for (const bat of inn.batting) {
-      const full = bat.name.toLowerCase();
-      const parts = full.split(/\s+/);
-      const last = parts[parts.length - 1];
-      if (q.includes(full) || (last.length >= 4 && q.includes(last))) {
+      if (matchesPlayerQuery(q, bat.name)) {
         return `${bat.name} (${inn.battingTeam}): ${bat.runs} runs off ${bat.balls} balls (${bat.fours}x4, ${bat.sixes}x6, SR ${bat.strikeRate})${
           bat.out ? `, ${bat.dismissal}` : ", not out"
         }.`;
       }
     }
     for (const bowl of inn.bowling) {
-      const full = bowl.name.toLowerCase();
-      const parts = full.split(/\s+/);
-      const last = parts[parts.length - 1];
-      if (q.includes(full) || (last.length >= 4 && q.includes(last))) {
+      if (matchesPlayerQuery(q, bowl.name)) {
         return `${bowl.name} (${inn.bowlingTeam}): ${bowl.wickets}/${bowl.runsConceded} in ${bowl.overs} overs (Econ ${bowl.economy}).`;
       }
     }

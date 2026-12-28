@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, LogOut, RefreshCw, WifiOff } from "lucide-react";
 import { useMatchLive } from "@/hooks/useMatchSocket";
 import type {
@@ -40,6 +40,20 @@ const MATCH_SECTIONS: Array<{ key: MatchSection; label: string }> = [
   { key: "summary", label: "Summary" },
   { key: "scorecard", label: "Scorecard" },
   { key: "commentary", label: "Commentary" },
+];
+
+const SCORER_ACTIONS: ReadonlyArray<
+  readonly [string, Record<string, unknown>]
+> = [
+  ["Dot", { runsBat: 0, extrasType: "none", isWicket: false }],
+  ["1 Run", { runsBat: 1, extrasType: "none", isWicket: false }],
+  ["Four", { runsBat: 4, extrasType: "none", isWicket: false }],
+  ["Six", { runsBat: 6, extrasType: "none", isWicket: false }],
+  ["Wide", { runsBat: 0, extrasType: "wide", extrasRuns: 1, isWicket: false }],
+  [
+    "Wicket",
+    { runsBat: 0, extrasType: "none", isWicket: true, wicketType: "bowled" },
+  ],
 ];
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -102,6 +116,8 @@ export function MatchCentre({
     }
   };
 
+  const pushEnabledRef = useRef(false);
+
   const {
     match,
     scorecard,
@@ -120,7 +136,8 @@ export function MatchCentre({
     leaderboard: initialLeaderboard,
     onLiveWicket: (ball, liveScorecard) => {
       const enabled =
-        localStorage.getItem("krikbuzz:wicket-alerts") === "1" || pushEnabled;
+        localStorage.getItem("krikbuzz:wicket-alerts") === "1" ||
+        pushEnabledRef.current;
       if (!enabled) return;
       const inn = liveScorecard?.innings.find((i) => i.innings === ball.innings);
       const scoreStr = inn ? `${inn.runs}/${inn.wickets} (${inn.overs} ov)` : "";
@@ -138,6 +155,7 @@ export function MatchCentre({
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [pushEnabled, setPushEnabled] = useState(false);
+  pushEnabledRef.current = pushEnabled;
   const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
   const [allMatches, setAllMatches] = useState<MatchInfo[]>(initialMatches);
   const [simBusy, setSimBusy] = useState(false);
@@ -184,7 +202,7 @@ export function MatchCentre({
             localStorage.setItem("krikbuzz:wicket-alerts", "1");
           }
           // Warm offline cache for current page, CSS/JS static bundles, and scorecard API
-          if ("caches" in window) {
+          if ("caches" in window && navigator.onLine) {
             const cache = await caches.open("krikbuzz-live-v4");
             const pageUrl = new URL(
               window.location.pathname + window.location.search,
@@ -247,12 +265,21 @@ export function MatchCentre({
     }
   }, [matchId]);
 
-  function handleAuthenticated(nextToken: string, nextUser: AuthUser) {
-    setToken(nextToken);
-    setUser(nextUser);
-    localStorage.setItem("krikbuzz:token", nextToken);
-    localStorage.setItem("krikbuzz:user", JSON.stringify(nextUser));
-  }
+  const handleAuthenticated = useCallback(
+    (nextToken: string, nextUser: AuthUser) => {
+      setToken(nextToken);
+      setUser(nextUser);
+      localStorage.setItem("krikbuzz:token", nextToken);
+      localStorage.setItem("krikbuzz:user", JSON.stringify(nextUser));
+    },
+    []
+  );
+
+  const handleOpenAuth = useCallback(() => setAuthOpen(true), []);
+  const handleCloseAuth = useCallback(() => setAuthOpen(false), []);
+  const handlePredictionSubmitted = useCallback(() => {
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
 
   function handleLogout() {
     setToken(null);
@@ -531,32 +558,7 @@ export function MatchCentre({
             <span className="font-bold uppercase tracking-wide text-gray-700">
               Match Scorer:
             </span>
-            {(
-              [
-                ["Dot", { runsBat: 0, extrasType: "none", isWicket: false }],
-                ["1 Run", { runsBat: 1, extrasType: "none", isWicket: false }],
-                ["Four", { runsBat: 4, extrasType: "none", isWicket: false }],
-                ["Six", { runsBat: 6, extrasType: "none", isWicket: false }],
-                [
-                  "Wide",
-                  {
-                    runsBat: 0,
-                    extrasType: "wide",
-                    extrasRuns: 1,
-                    isWicket: false,
-                  },
-                ],
-                [
-                  "Wicket",
-                  {
-                    runsBat: 0,
-                    extrasType: "none",
-                    isWicket: true,
-                    wicketType: "bowled",
-                  },
-                ],
-              ] as const
-            ).map(([label, payload]) => (
+            {SCORER_ACTIONS.map(([label, payload]) => (
               <button
                 key={label}
                 type="button"
@@ -662,7 +664,7 @@ export function MatchCentre({
                     messages={chat}
                     token={token}
                     user={user}
-                    onRequireAuth={() => setAuthOpen(true)}
+                    onRequireAuth={handleOpenAuth}
                   />
                 </div>
 
@@ -672,8 +674,8 @@ export function MatchCentre({
                     scorecard={scorecard}
                     token={token}
                     user={user}
-                    onRequireAuth={() => setAuthOpen(true)}
-                    onPredictionSubmitted={() => void refreshLeaderboard()}
+                    onRequireAuth={handleOpenAuth}
+                    onPredictionSubmitted={handlePredictionSubmitted}
                   />
                   <AskMatch matchId={match.id} />
                   <Leaderboard
@@ -705,7 +707,7 @@ export function MatchCentre({
 
       <AuthModal
         open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        onClose={handleCloseAuth}
         onAuthenticated={handleAuthenticated}
       />
     </div>

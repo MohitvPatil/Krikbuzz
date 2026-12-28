@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import type { LeaderboardEntry } from "@/lib/cricket/types";
 
 interface LeaderboardProps {
@@ -7,7 +8,10 @@ interface LeaderboardProps {
   currentUserId?: string;
 }
 
-export function Leaderboard({ entries, currentUserId }: LeaderboardProps) {
+export const Leaderboard = memo(function Leaderboard({
+  entries,
+  currentUserId,
+}: LeaderboardProps) {
   return (
     <section
       aria-label="Prediction leaderboard"
@@ -63,4 +67,4 @@ export function Leaderboard({ entries, currentUserId }: LeaderboardProps) {
       )}
     </section>
   );
-}
+});

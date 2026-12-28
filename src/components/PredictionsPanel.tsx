@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import type {
   AuthUser,
   MatchInfo,
@@ -21,7 +21,7 @@ interface PredictionsPanelProps {
 
 const BUCKETS: PredictionBucket[] = ["0-5", "6-10", "11+"];
 
-export function PredictionsPanel({
+export const PredictionsPanel = memo(function PredictionsPanel({
   match,
   scorecard,
   token,
@@ -220,4 +220,4 @@ export function PredictionsPanel({
       </div>
     </section>
   );
-}
+});

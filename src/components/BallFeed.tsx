@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { getBallBadge } from "@/lib/cricket/ball-badge";
 import type { BallEvent } from "@/lib/cricket/types";
 
@@ -8,22 +8,38 @@ interface BallFeedProps {
   balls: BallEvent[];
 }
 
-export function BallFeed({ balls }: BallFeedProps) {
+export const BallFeed = memo(function BallFeed({ balls }: BallFeedProps) {
   const [visibleOversCount, setVisibleOversCount] = useState(3);
 
-  const ordered = [...balls].sort((a, b) => b.seq - a.seq);
-
-  const overKeys: string[] = [];
-  const ballsByOver = new Map<string, BallEvent[]>();
-
-  for (const ball of ordered) {
-    const key = `${ball.innings}-${ball.over}`;
-    if (!ballsByOver.has(key)) {
-      overKeys.push(key);
-      ballsByOver.set(key, []);
+  const { overKeys, ballsByOver } = useMemo(() => {
+    let isAscending = true;
+    for (let i = 1; i < balls.length; i++) {
+      if (balls[i].seq < balls[i - 1].seq) {
+        isAscending = false;
+        break;
+      }
     }
-    ballsByOver.get(key)!.push(ball);
-  }
+    const ordered = isAscending
+      ? balls
+      : [...balls].sort((a, b) => a.seq - b.seq);
+
+    const keys: string[] = [];
+    const grouped = new Map<string, BallEvent[]>();
+
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const ball = ordered[i];
+      const key = `${ball.innings}-${ball.over}`;
+      let list = grouped.get(key);
+      if (!list) {
+        keys.push(key);
+        list = [];
+        grouped.set(key, list);
+      }
+      list.push(ball);
+    }
+
+    return { overKeys: keys, ballsByOver: grouped };
+  }, [balls]);
 
   const visibleKeys = overKeys.slice(0, visibleOversCount);
   const remainingOvers = Math.max(0, overKeys.length - visibleOversCount);
@@ -147,4 +163,4 @@ export function BallFeed({ balls }: BallFeedProps) {
       )}
     </section>
   );
-}
+});

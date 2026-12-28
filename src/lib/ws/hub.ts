@@ -93,7 +93,9 @@ export class WsHub {
       if (client.ws.readyState !== 1) continue;
 
       if (client.replaying) {
-        client.pendingQueue.push(event);
+        if (client.pendingQueue.length < 500) {
+          client.pendingQueue.push(event);
+        }
         continue;
       }
 
