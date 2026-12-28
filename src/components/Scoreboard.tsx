@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { getBallBadge } from "@/lib/cricket/ball-badge";
-import { formatOvers } from "@/lib/cricket/engine";
+import { computeInningsExtrasAndFoW } from "@/lib/cricket/engine";
 import { getTeamLineup } from "@/lib/cricket/teams";
 import type {
   BallEvent,
@@ -354,35 +354,8 @@ export function FullScorecard({
             .filter((b) => b.innings === inn.innings)
             .sort((a, b) => a.seq - b.seq);
 
-          const wides = innBalls
-            .filter((b) => b.extrasType === "wide")
-            .reduce((s, b) => s + b.extrasRuns, 0);
-          const noballs = innBalls
-            .filter((b) => b.extrasType === "noball")
-            .reduce((s, b) => s + b.extrasRuns, 0);
-          const byes = innBalls
-            .filter((b) => b.extrasType === "bye")
-            .reduce((s, b) => s + b.extrasRuns, 0);
-          const legbyes = innBalls
-            .filter((b) => b.extrasType === "legbye")
-            .reduce((s, b) => s + b.extrasRuns, 0);
-
-          const fallOfWickets: string[] = [];
-          let runningScore = 0;
-          let runningWickets = 0;
-          let runningLegal = 0;
-          for (const b of innBalls) {
-            runningScore += b.totalRuns;
-            if (b.isLegal) runningLegal += 1;
-            if (b.isWicket) {
-              runningWickets += 1;
-              fallOfWickets.push(
-                `${runningWickets}-${runningScore} (${
-                  b.dismissedPlayer || b.batsman
-                }, ${formatOvers(runningLegal)} ov)`
-              );
-            }
-          }
+          const { wides, noballs, byes, legbyes, fallOfWickets } =
+            computeInningsExtrasAndFoW(innBalls);
 
           const battedSet = new Set(inn.batting.map((b) => b.name));
           const lineup = match
@@ -624,8 +597,7 @@ export function MatchSnapshotCard({
   const innBalls = activeInn
     ? balls.filter((b) => b.innings === activeInn.innings)
     : [];
-  const fours = innBalls.filter((b) => b.runsBat === 4).length;
-  const sixes = innBalls.filter((b) => b.runsBat === 6).length;
+  const { fours, sixes } = computeInningsExtrasAndFoW(innBalls);
 
   const topBatters = activeInn
     ? [...activeInn.batting]

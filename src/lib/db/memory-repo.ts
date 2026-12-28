@@ -62,24 +62,22 @@ export class MemoryRepository implements MatchRepository {
       }
     }
 
-    const adminEmail = (
-      process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
-    ).toLowerCase();
-    const existingAdmin = await this.findUserByEmail(adminEmail);
-    if (!existingAdmin) {
-      const passwordHash = await bcrypt.hash(
-        process.env.ADMIN_PASSWORD || "AdminPass123!",
-        10
-      );
-      const id = crypto.randomUUID();
-      state.users.set(id, {
-        id,
-        email: adminEmail,
-        passwordHash,
-        name: process.env.ADMIN_NAME || "Match Admin",
-        role: "admin",
-        createdAt: new Date().toISOString(),
-      });
+    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD?.trim();
+    if (adminEmail && adminPassword) {
+      const existingAdmin = await this.findUserByEmail(adminEmail);
+      if (!existingAdmin) {
+        const passwordHash = await bcrypt.hash(adminPassword, 10);
+        const id = crypto.randomUUID();
+        state.users.set(id, {
+          id,
+          email: adminEmail,
+          passwordHash,
+          name: process.env.ADMIN_NAME?.trim() || "Match Admin",
+          role: "admin",
+          createdAt: new Date().toISOString(),
+        });
+      }
     }
   }
 

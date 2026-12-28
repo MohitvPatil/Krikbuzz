@@ -78,29 +78,25 @@ export async function generateAndPublishInningsSummary(
   if (ai && tryAcquireGeminiSlot("background")) {
     try {
       const stats = {
-        innings: inningsNum,
-        battingTeam: inn.battingTeam,
-        bowlingTeam: inn.bowlingTeam,
-        runs: inn.runs,
-        wickets: inn.wickets,
-        overs: inn.overs,
-        runRate: inn.runRate,
-        topBatters: [...inn.batting]
+        inn: `${inningsNum} ${inn.battingTeam} ${inn.runs}/${inn.wickets} (${inn.overs})`,
+        bat: [...inn.batting]
           .sort((a, b) => b.runs - a.runs)
-          .slice(0, 3),
-        topBowlers: [...inn.bowling]
+          .slice(0, 3)
+          .map((b) => `${b.name}:${b.runs}(${b.balls})`),
+        bowl: [...inn.bowling]
           .sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)
-          .slice(0, 3),
+          .slice(0, 3)
+          .map((bw) => `${bw.name}:${bw.wickets}/${bw.runsConceded}`),
       };
 
       const response = await withGeminiTimeout(12_000, (abortSignal) =>
         ai.models.generateContent({
           model: getGeminiModel(),
-          contents: `Generate exactly 3 concise cricket innings highlights (each <= 22 words) grounded ONLY in the JSON below. Return strictly JSON: {"highlights": ["...", "...", "..."]}.\nData: ${JSON.stringify(stats)}`,
+          contents: `3 concise cricket highlights (<=18 words each) from JSON only. Return {"highlights":[3 strings]}.\n${JSON.stringify(stats)}`,
           config: {
             responseMimeType: "application/json",
             temperature: 0.2,
-            maxOutputTokens: 200,
+            maxOutputTokens: 140,
             abortSignal,
           },
         })

@@ -68,37 +68,25 @@ export async function generateAndPublishCommentary(
 
   let commentary = fallbackCommentary(ball, scorecard);
 
-  // Only spend Gemini quota on key moments (wickets, boundaries, end of over);
-  // routine deliveries use fast deterministic commentary templates.
-  const isKeyBall =
-    ball.isWicket ||
-    ball.runsBat >= 4 ||
-    ball.ballInOver === 6;
+  // Only spend Gemini quota on high-impact events (wickets or boundaries);
+  // routine deliveries use deterministic commentary templates (0 AI tokens).
+  const isKeyBall = ball.isWicket || ball.runsBat >= 4;
 
   if (ai && isKeyBall && tryAcquireGeminiSlot("background")) {
     try {
-      const factPayload = {
-        delivery: `${ball.over - 1}.${ball.ballInOver}`,
-        innings: ball.innings,
-        battingTeam: ball.battingTeam,
-        batsman: ball.batsman,
-        bowler: ball.bowler,
-        runsBat: ball.runsBat,
-        extrasType: ball.extrasType,
-        extrasRuns: ball.extrasRuns,
-        totalRuns: ball.totalRuns,
-        isWicket: ball.isWicket,
-        wicketType: ball.wicketType,
-        teamScore: inn ? `${inn.runs}/${inn.wickets} in ${inn.overs} ov` : null,
-      };
+      const delivery = `${ball.over - 1}.${ball.ballInOver}`;
+      const eventStr = ball.isWicket
+        ? `WICKET (${ball.wicketType || "out"})`
+        : `${ball.runsBat} runs`;
+      const scoreStr = inn ? `${inn.runs}/${inn.wickets} (${inn.overs})` : "";
 
       const response = await withGeminiTimeout(10_000, (abortSignal) =>
         ai.models.generateContent({
           model: getGeminiModel(),
-          contents: `You are a live cricket commentator. Write ONE energetic commentary sentence (max 22 words) describing ONLY this current ball using ONLY the JSON facts below. Never invent any stats, players, or predictions.\nFacts: ${JSON.stringify(factPayload)}`,
+          contents: `1 short cricket commentary line (<=18 words, facts only): ${ball.battingTeam} ${scoreStr}, ${delivery} ${ball.bowler} to ${ball.batsman}: ${eventStr}.`,
           config: {
             temperature: 0.2,
-            maxOutputTokens: 64,
+            maxOutputTokens: 40,
             abortSignal,
           },
         })

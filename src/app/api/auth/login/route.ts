@@ -3,13 +3,30 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { signAuthToken } from "@/lib/auth";
 import { getRepository } from "@/lib/db";
+import {
+  checkSlidingWindowRateLimit,
+  getClientIp,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 
 const loginSchema = z.object({
-  email: z.string().trim().email(),
-  password: z.string().min(1),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(1).max(128),
 });
 
 export async function POST(req: Request) {
+  const rate = checkSlidingWindowRateLimit(
+    `auth:login:${getClientIp(req)}`,
+    15,
+    60_000
+  );
+  if (!rate.allowed) {
+    return rateLimitResponse(
+      "Too many login attempts. Please wait and try again.",
+      rate.retryAfterSeconds
+    );
+  }
+
   try {
     const body = await req.json().catch(() => null);
     const parsed = loginSchema.safeParse(body);

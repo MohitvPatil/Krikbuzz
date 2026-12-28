@@ -127,28 +127,30 @@ async function migrate() {
       );
     }
 
-    const adminEmail = (process.env.ADMIN_EMAIL || "admin@krikbuzz.live").toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD || "AdminPass123!";
-    const adminName = process.env.ADMIN_NAME || "Match Admin";
-    const passwordHash = await bcrypt.hash(adminPassword, 10);
+    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD?.trim();
+    if (adminEmail && adminPassword) {
+      const adminName = process.env.ADMIN_NAME?.trim() || "Match Admin";
+      const passwordHash = await bcrypt.hash(adminPassword, 10);
 
-    await conn.execute(
-      `MERGE INTO users u
-       USING (SELECT :email AS email FROM DUAL) s
-       ON (LOWER(u.email) = LOWER(s.email))
-       WHEN NOT MATCHED THEN
-         INSERT (id, email, password_hash, name, role)
-         VALUES (:id, :email, :password_hash, :name, 'admin')`,
-      {
-        id: crypto.randomUUID(),
-        email: adminEmail,
-        password_hash: passwordHash,
-        name: adminName,
-      },
-      { autoCommit: false }
-    );
+      await conn.execute(
+        `MERGE INTO users u
+         USING (SELECT :email AS email FROM DUAL) s
+         ON (LOWER(u.email) = LOWER(s.email))
+         WHEN NOT MATCHED THEN
+           INSERT (id, email, password_hash, name, role)
+           VALUES (:id, :email, :password_hash, :name, 'admin')`,
+        {
+          id: crypto.randomUUID(),
+          email: adminEmail,
+          password_hash: passwordHash,
+          name: adminName,
+        },
+        { autoCommit: false }
+      );
+    }
     await conn.commit();
-    console.log(`Migrated ${localUsers.length} user(s) + verified admin: ${adminEmail}`);
+    console.log(`Migrated ${localUsers.length} user(s) from users.json.`);
 
     // 3. Migrate balls from /data/balls.json (and ensure pretty 2-space formatting on disk)
     const ballsPath = path.join(dataDir, "balls.json");

@@ -27,7 +27,9 @@ export async function GET(
       return NextResponse.json({ error: "Match not found" }, { status: 404 });
     }
 
-    const balls = await repo.getBallsSince(id, Math.floor(since));
+    const balls = (await repo.getBallsSince(id, Math.floor(since))).filter(
+      (b) => b.cycleId === match.currentCycle
+    );
     return NextResponse.json({ balls }, { status: 200 });
   } catch (err) {
     console.error("GET /api/matches/[id]/balls error:", err);

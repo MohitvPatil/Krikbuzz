@@ -1,17 +1,48 @@
+import crypto from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { NextResponse } from "next/server";
 import type { AuthUser, UserRole } from "@/lib/cricket/types";
+import { loadEnvFiles } from "@/lib/env";
+
+loadEnvFiles();
+
+const INSECURE_PLACEHOLDER_SECRETS = new Set([
+  "krikbuzz-dev-secret-change-in-production",
+  "change-this-to-a-long-random-secret-in-production",
+]);
 
 const globalForAuth = globalThis as unknown as {
   __krikbuzzJwtSecret?: Uint8Array;
 };
 
 function getJwtSecret(): Uint8Array {
-  if (!globalForAuth.__krikbuzzJwtSecret) {
-    const raw =
-      process.env.JWT_SECRET || "krikbuzz-dev-secret-change-in-production";
-    globalForAuth.__krikbuzzJwtSecret = new TextEncoder().encode(raw);
+  if (globalForAuth.__krikbuzzJwtSecret) {
+    return globalForAuth.__krikbuzzJwtSecret;
   }
+
+  const configured = process.env.JWT_SECRET?.trim();
+  const isProd = process.env.NODE_ENV === "production";
+
+  if (configured) {
+    if (
+      isProd &&
+      (INSECURE_PLACEHOLDER_SECRETS.has(configured) || configured.length < 32)
+    ) {
+      throw new Error(
+        "JWT_SECRET must be at least 32 characters and not a default placeholder in production."
+      );
+    }
+    globalForAuth.__krikbuzzJwtSecret = new TextEncoder().encode(configured);
+    return globalForAuth.__krikbuzzJwtSecret;
+  }
+
+  if (isProd) {
+    throw new Error("JWT_SECRET environment variable is required in production.");
+  }
+
+  // Generate an ephemeral per-process CSPRNG secret for local dev/test when unset
+  const ephemeral = crypto.randomBytes(32).toString("hex");
+  globalForAuth.__krikbuzzJwtSecret = new TextEncoder().encode(ephemeral);
   return globalForAuth.__krikbuzzJwtSecret;
 }
 
@@ -30,7 +61,9 @@ export async function signAuthToken(user: AuthUser): Promise<string> {
 
 export async function verifyAuthToken(token: string): Promise<AuthUser | null> {
   try {
-    const { payload } = await jwtVerify(token, getJwtSecret());
+    const { payload } = await jwtVerify(token, getJwtSecret(), {
+      algorithms: ["HS256"],
+    });
     if (!payload.sub || typeof payload.email !== "string") return null;
     const role: UserRole = payload.role === "admin" ? "admin" : "fan";
     return {

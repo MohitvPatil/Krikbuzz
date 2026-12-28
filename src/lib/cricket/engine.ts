@@ -18,6 +18,55 @@ export function isLegalDelivery(extrasType: ExtrasType): boolean {
   return extrasType !== "wide" && extrasType !== "noball";
 }
 
+export interface InningsExtrasAndFoW {
+  wides: number;
+  noballs: number;
+  byes: number;
+  legbyes: number;
+  fours: number;
+  sixes: number;
+  fallOfWickets: string[];
+}
+
+export function computeInningsExtrasAndFoW(
+  innBalls: BallEvent[]
+): InningsExtrasAndFoW {
+  const ordered = [...innBalls].sort((a, b) => a.seq - b.seq);
+  let wides = 0;
+  let noballs = 0;
+  let byes = 0;
+  let legbyes = 0;
+  let fours = 0;
+  let sixes = 0;
+  const fallOfWickets: string[] = [];
+  let runningScore = 0;
+  let runningWickets = 0;
+  let runningLegal = 0;
+
+  for (const b of ordered) {
+    runningScore += b.totalRuns;
+    if (b.isLegal) runningLegal += 1;
+    if (b.runsBat === 4) fours += 1;
+    if (b.runsBat === 6) sixes += 1;
+
+    if (b.extrasType === "wide") wides += b.extrasRuns;
+    else if (b.extrasType === "noball") noballs += b.extrasRuns;
+    else if (b.extrasType === "bye") byes += b.extrasRuns;
+    else if (b.extrasType === "legbye") legbyes += b.extrasRuns;
+
+    if (b.isWicket) {
+      runningWickets += 1;
+      fallOfWickets.push(
+        `${runningWickets}-${runningScore} (${
+          b.dismissedPlayer || b.batsman
+        }, ${formatOvers(runningLegal)} ov)`
+      );
+    }
+  }
+
+  return { wides, noballs, byes, legbyes, fours, sixes, fallOfWickets };
+}
+
 export function computeInningsScorecard(
   inningsNumber: number,
   balls: BallEvent[],

@@ -87,6 +87,16 @@ function mapMatchRow(row: Record<string, unknown>): MatchInfo {
   };
 }
 
+function mapUserRow(row: Record<string, unknown>): User {
+  return {
+    id: String(row.ID),
+    email: String(row.EMAIL),
+    name: String(row.NAME),
+    role: String(row.ROLE) as UserRole,
+    createdAt: toIso(row.CREATED_AT),
+  };
+}
+
 export class OracleRepository implements MatchRepository {
   async ensureInitialized(): Promise<void> {
     if (!globalForInit.__krikbuzzOracleInitPromise) {
@@ -102,18 +112,10 @@ export class OracleRepository implements MatchRepository {
 
   private async initSchemaAndSeed(): Promise<void> {
     await withOracleConnection(async (conn) => {
-      const adminEmail = (
-        process.env.ADMIN_EMAIL || "admin@krikbuzz.live"
-      ).toLowerCase();
-
       // Fast path for warm/serverless boots when schema & default seeds already exist
       try {
         const matchIdsRes = await conn.execute<{ ID: string }>(
           `SELECT id FROM matches`
-        );
-        const adminRes = await conn.execute<{ ID: string }>(
-          `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
-          { email: adminEmail }
         );
         const existingIds = new Set(
           (matchIdsRes.rows || []).map((r) => String(r.ID))
@@ -121,7 +123,7 @@ export class OracleRepository implements MatchRepository {
         const allMatchesPresent = DEFAULT_MATCHES.every((m) =>
           existingIds.has(m.id)
         );
-        if (allMatchesPresent && (adminRes.rows?.length ?? 0) > 0) {
+        if (allMatchesPresent) {
           return;
         }
       } catch (err: unknown) {
@@ -238,31 +240,32 @@ export class OracleRepository implements MatchRepository {
         );
       }
 
-      const adminCheck = await conn.execute<{ ID: string }>(
-        `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
-        { email: adminEmail }
-      );
-      if (!adminCheck.rows || adminCheck.rows.length === 0) {
-        const passwordHash = await bcrypt.hash(
-          process.env.ADMIN_PASSWORD || "AdminPass123!",
-          10
+      // Only bootstrap an admin user if explicit CLI/env credentials are provided at runtime
+      const bootstrapAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+      const bootstrapAdminPassword = process.env.ADMIN_PASSWORD?.trim();
+      if (bootstrapAdminEmail && bootstrapAdminPassword) {
+        const adminCheck = await conn.execute<{ ID: string }>(
+          `SELECT id FROM users WHERE LOWER(email) = LOWER(:email)`,
+          { email: bootstrapAdminEmail }
         );
-
-        await conn.execute(
-          `MERGE INTO users u
-           USING (SELECT :email AS email FROM DUAL) s
-           ON (LOWER(u.email) = LOWER(s.email))
-           WHEN NOT MATCHED THEN
-             INSERT (id, email, password_hash, name, role)
-             VALUES (:id, :email, :password_hash, :name, 'admin')`,
-          {
-            id: crypto.randomUUID(),
-            email: adminEmail,
-            password_hash: passwordHash,
-            name: process.env.ADMIN_NAME || "Match Admin",
-          },
-          { autoCommit: true }
-        );
+        if (!adminCheck.rows || adminCheck.rows.length === 0) {
+          const passwordHash = await bcrypt.hash(bootstrapAdminPassword, 10);
+          await conn.execute(
+            `MERGE INTO users u
+             USING (SELECT :email AS email FROM DUAL) s
+             ON (LOWER(u.email) = LOWER(s.email))
+             WHEN NOT MATCHED THEN
+               INSERT (id, email, password_hash, name, role)
+               VALUES (:id, :email, :password_hash, :name, 'admin')`,
+            {
+              id: crypto.randomUUID(),
+              email: bootstrapAdminEmail,
+              password_hash: passwordHash,
+              name: process.env.ADMIN_NAME?.trim() || "Match Admin",
+            },
+            { autoCommit: true }
+          );
+        }
       }
     });
   }
@@ -277,12 +280,8 @@ export class OracleRepository implements MatchRepository {
     const row = rows[0];
     if (!row) return null;
     return {
-      id: String(row.ID),
-      email: String(row.EMAIL),
+      ...mapUserRow(row),
       passwordHash: String(row.PASSWORD_HASH),
-      name: String(row.NAME),
-      role: String(row.ROLE) as UserRole,
-      createdAt: toIso(row.CREATED_AT),
     };
   }
 
@@ -291,15 +290,7 @@ export class OracleRepository implements MatchRepository {
       `SELECT id, email, name, role, created_at FROM users WHERE id = :id`,
       { id }
     );
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      id: String(row.ID),
-      email: String(row.EMAIL),
-      name: String(row.NAME),
-      role: String(row.ROLE) as UserRole,
-      createdAt: toIso(row.CREATED_AT),
-    };
+    return rows[0] ? mapUserRow(rows[0]) : null;
   }
 
   async createUser(input: {

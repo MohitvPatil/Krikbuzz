@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -45,6 +46,9 @@ function connectWs(url: string): Promise<WebSocket> {
 describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
   let fanToken = "";
   let adminToken = "";
+  const testAdminEmail = "contract-admin@test.local";
+  const testAdminPassword = `TestAdmin-${crypto.randomBytes(8).toString("hex")}`;
+  const testJwtSecret = crypto.randomBytes(32).toString("hex");
 
   beforeAll(async () => {
     const tsxEntry = path.resolve(
@@ -66,6 +70,9 @@ describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
         PORT: String(TEST_PORT),
         HOST: "127.0.0.1",
         DB_MODE: "memory",
+        JWT_SECRET: testJwtSecret,
+        ADMIN_EMAIL: testAdminEmail,
+        ADMIN_PASSWORD: testAdminPassword,
         GEMINI_API_KEY: "",
         ENABLE_DEMO_SIMULATOR: "false",
       },
@@ -129,8 +136,8 @@ describe("Krikbuzz Live Contract & 50-Client Realtime Suite", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        email: process.env.ADMIN_EMAIL || "admin@krikbuzz.live",
-        password: process.env.ADMIN_PASSWORD || "AdminPass123!",
+        email: testAdminEmail,
+        password: testAdminPassword,
       }),
     });
     expect(loginRes.status).toBe(200);

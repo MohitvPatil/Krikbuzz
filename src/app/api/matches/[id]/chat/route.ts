@@ -5,6 +5,7 @@ import { moderateChatText } from "@/lib/ai/moderate";
 import { requireAuth } from "@/lib/auth";
 import { checkChatRateLimit } from "@/lib/chat/rate-limit";
 import { getRepository } from "@/lib/db";
+import { rateLimitResponse } from "@/lib/rate-limit";
 import { getWsHub } from "@/lib/ws/hub";
 
 const chatSchema = z.object({
@@ -60,12 +61,9 @@ export async function POST(
     const rateKey = `${id}:${auth.user.id}`;
     const preRate = await checkChatRateLimit(rateKey, false);
     if (!preRate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded: max 5 messages per 10 seconds" },
-        {
-          status: 429,
-          headers: { "Retry-After": String(preRate.retryAfterSeconds) },
-        }
+      return rateLimitResponse(
+        "Rate limit exceeded: max 5 messages per 10 seconds",
+        preRate.retryAfterSeconds
       );
     }
 
@@ -81,12 +79,9 @@ export async function POST(
 
     const rate = await checkChatRateLimit(rateKey, true);
     if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded: max 5 messages per 10 seconds" },
-        {
-          status: 429,
-          headers: { "Retry-After": String(rate.retryAfterSeconds) },
-        }
+      return rateLimitResponse(
+        "Rate limit exceeded: max 5 messages per 10 seconds",
+        rate.retryAfterSeconds
       );
     }
 
